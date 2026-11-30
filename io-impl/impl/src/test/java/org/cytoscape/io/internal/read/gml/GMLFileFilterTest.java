@@ -29,6 +29,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.util.HashSet;
@@ -80,5 +81,25 @@ public class GMLFileFilterTest {
 		File file = new File("src/test/resources/testData/xgmml/galFiltered.xgmml");
 		assertFalse(filter.accepts(file.toURI(), DataCategory.NETWORK));
 		assertFalse(filter.accepts(new FileInputStream(file), DataCategory.NETWORK));
-	}	
+	}
+
+	@Test
+	public void testRejectBinaryFile() throws Exception {
+		// A .cys session file is a zip archive, i.e. not valid UTF-8 text
+		File file = new File("src/test/resources/testData/NNFData/t3.cys");
+		assertFalse(filter.accepts(file.toURI(), DataCategory.NETWORK));
+		assertFalse(filter.accepts(new FileInputStream(file), DataCategory.NETWORK));
+	}
+
+	@Test
+	public void testRejectBinaryStream() throws Exception {
+		// PNG signature followed by bytes that are invalid in UTF-8
+		byte[] bytes = { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, (byte) 0xFF, (byte) 0xFE, 1, 2, 3 };
+		assertFalse(filter.accepts(new ByteArrayInputStream(bytes), DataCategory.NETWORK));
+	}
+
+	@Test
+	public void testRejectEmptyStream() throws Exception {
+		assertFalse(filter.accepts(new ByteArrayInputStream(new byte[0]), DataCategory.NETWORK));
+	}
 }

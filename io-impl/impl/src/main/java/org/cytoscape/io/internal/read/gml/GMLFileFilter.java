@@ -28,6 +28,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.StreamTokenizer;
 import java.net.URI;
+import java.nio.charset.CharacterCodingException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -100,6 +101,12 @@ public class GMLFileFilter extends BasicCyFileFilter {
 			} finally {
 				stream.close();
 			}
+		} catch (CharacterCodingException e) {
+			// The GML tokenizer only reads UTF-8, so content that can't be decoded
+			// (e.g. binary files such as .cys, .xlsx, images) is simply not GML.
+			logger.debug("Not a GML file: content is not valid UTF-8 text ({})", e.toString());
+
+			return false;
 		} catch (IOException e) {
 			logger.error("Error parsing header", e);
 			
