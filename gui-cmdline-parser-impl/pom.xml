@@ -39,6 +39,14 @@
 				<groupId>org.apache.felix</groupId>
 				<artifactId>maven-bundle-plugin</artifactId>
 				<version>${maven-bundle-plugin.version}</version>
+        <dependencies>
+          <!-- Override internal bnd engine with Java 25-compatible version -->
+          <dependency>
+            <groupId>biz.aQute.bnd</groupId>
+            <artifactId>biz.aQute.bndlib</artifactId>
+            <version>7.2.0</version>
+          </dependency>
+        </dependencies>
 				<extensions>true</extensions>
 				<configuration>
 					<instructions>
@@ -48,7 +56,7 @@
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 						<Embed-Dependency>install4j-runtime</Embed-Dependency>
-						<Import-Package>!com.sun.javafx.stage,!com.sun.management,!org.eclipse.swt.widgets,!sun.font,!sun.misc,*</Import-Package>
+						<Import-Package>!com.sun.javafx.stage,!com.sun.management,!org.eclipse.swt.widgets,!sun.font,!sun.misc,*;resolution:=optional</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>
@@ -120,7 +128,7 @@
 		<dependency>
 			<groupId>com.install4j</groupId>
 			<artifactId>install4j-runtime</artifactId>
-			<version>10.0</version>
+			<version>11.0</version>
 		</dependency>
 
 	</dependencies>

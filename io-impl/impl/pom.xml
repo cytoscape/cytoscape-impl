@@ -33,7 +33,16 @@
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-						<Embed-Dependency>gson</Embed-Dependency>
+						<Embed-Dependency>gson,jaxb-runtime,jaxb-core</Embed-Dependency>
+						<!-- The embedded jaxb-runtime/jaxb-core 4.0.x need istack-commons-runtime 4.x and txw2 4.x.
+						     txw2 4.x jars carry no OSGi metadata and an older, transitive istack/txw2 was leaking
+						     onto the classpath, giving imports of [3,4) and [2.3,3) that Karaf 4.5.0 cannot satisfy.
+						     Pin the ranges explicitly instead of relying on the compile classpath. -->
+						<Import-Package>
+							com.sun.istack*;version="[4.0,5)",
+							com.sun.xml.txw2*;version="0.0",
+							*
+						</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>
@@ -47,17 +56,9 @@
 				</configuration>
 			</plugin>
 			<plugin>
-				<groupId>org.jvnet.jaxb2.maven2</groupId>
-				<artifactId>maven-jaxb2-plugin</artifactId>
-				<version>0.14.0</version>
-				<!--  https://github.com/highsource/maven-jaxb2-plugin/issues/201  -->
-				<dependencies>
-					<dependency>
-						<groupId>org.glassfish.jaxb</groupId>
-						<artifactId>jaxb-runtime</artifactId>
-						<version>2.3.3</version>
-					</dependency>
-				</dependencies>
+				<groupId>org.jvnet.jaxb</groupId>
+				<artifactId>jaxb-maven-plugin</artifactId>
+				<version>4.0.0</version>
 				<executions>
 					<execution>
 						<id>vizmap</id>
