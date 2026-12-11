@@ -45,6 +45,7 @@ import org.cytoscape.graph.render.immed.nodeshape.HexagonNodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.LegacyCustomNodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.NodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.OctagonNodeShape;
+import org.cytoscape.graph.render.immed.nodeshape.PolygonNodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.ParallelogramNodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.RectangleNodeShape;
 import org.cytoscape.graph.render.immed.nodeshape.RoundedRectangleNodeShape;
@@ -115,9 +116,19 @@ public final class GraphGraphics {
 	public static final byte SHAPE_ROUNDED_RECTANGLE = 6;
 	public static final byte SHAPE_TRIANGLE = 7;
 	public static final byte SHAPE_VEE = 8;
+	public static final byte SHAPE_ROUND_TRIANGLE = 9;
+	public static final byte SHAPE_ROUND_DIAMOND = 10;
+	public static final byte SHAPE_PENTAGON = 11;
+	public static final byte SHAPE_ROUND_PENTAGON = 12;
+	public static final byte SHAPE_ROUND_HEXAGON = 13;
+	public static final byte SHAPE_HEPTAGON = 14;
+	public static final byte SHAPE_ROUND_HEPTAGON = 15;
+	public static final byte SHAPE_ROUND_OCTAGON = 16;
+	public static final byte SHAPE_TAG = 17;
+	public static final byte SHAPE_ROUND_TAG = 18;
 
 	// package scoped for unit testing
-	static final byte s_last_shape = SHAPE_VEE;
+	static final byte s_last_shape = SHAPE_ROUND_TAG;
 	public static final int CUSTOM_SHAPE_MAX_VERTICES = 100;
 	public static final int MAX_EDGE_ANCHORS = 256;
 	private static final float DEF_SHAPE_SIZE = 32;
@@ -151,6 +162,16 @@ public final class GraphGraphics {
 		nodeShapes.put(SHAPE_PARALLELOGRAM, new ParallelogramNodeShape()); 
 		nodeShapes.put(SHAPE_TRIANGLE, new TriangleNodeShape()); 
 		nodeShapes.put(SHAPE_VEE, new VeeNodeShape());
+		nodeShapes.put(SHAPE_ROUND_TRIANGLE, new PolygonNodeShape(SHAPE_ROUND_TRIANGLE, PolygonNodeShape.TRIANGLE_POINTS, true));
+		nodeShapes.put(SHAPE_ROUND_DIAMOND, new PolygonNodeShape(SHAPE_ROUND_DIAMOND, PolygonNodeShape.DIAMOND_POINTS, true));
+		nodeShapes.put(SHAPE_PENTAGON, new PolygonNodeShape(SHAPE_PENTAGON, PolygonNodeShape.regularPolygon(5), false));
+		nodeShapes.put(SHAPE_ROUND_PENTAGON, new PolygonNodeShape(SHAPE_ROUND_PENTAGON, PolygonNodeShape.regularPolygon(5), true));
+		nodeShapes.put(SHAPE_ROUND_HEXAGON, new PolygonNodeShape(SHAPE_ROUND_HEXAGON, PolygonNodeShape.HEXAGON_POINTS, true));
+		nodeShapes.put(SHAPE_HEPTAGON, new PolygonNodeShape(SHAPE_HEPTAGON, PolygonNodeShape.regularPolygon(7), false));
+		nodeShapes.put(SHAPE_ROUND_HEPTAGON, new PolygonNodeShape(SHAPE_ROUND_HEPTAGON, PolygonNodeShape.regularPolygon(7), true));
+		nodeShapes.put(SHAPE_ROUND_OCTAGON, new PolygonNodeShape(SHAPE_ROUND_OCTAGON, PolygonNodeShape.OCTAGON_POINTS, true));
+		nodeShapes.put(SHAPE_TAG, new PolygonNodeShape(SHAPE_TAG, PolygonNodeShape.TAG_POINTS, false));
+		nodeShapes.put(SHAPE_ROUND_TAG, new PolygonNodeShape(SHAPE_ROUND_TAG, PolygonNodeShape.TAG_POINTS, true));
 
 		arrows = new HashMap<>();
 		arrows.put(ArrowShapeVisualProperty.NONE, new NoArrow());

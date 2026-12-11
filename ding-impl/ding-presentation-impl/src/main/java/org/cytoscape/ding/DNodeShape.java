@@ -60,6 +60,27 @@ public class DNodeShape implements NodeShape {
 	private static final DNodeShape OCTAGON = new DNodeShape(GraphGraphics.SHAPE_OCTAGON,
 			NodeShapeVisualProperty.OCTAGON.getDisplayName(), NodeShapeVisualProperty.OCTAGON.getSerializableString());
 
+	private static final DNodeShape ROUND_TRIANGLE = new DNodeShape(GraphGraphics.SHAPE_ROUND_TRIANGLE,
+			NodeShapeVisualProperty.ROUND_TRIANGLE.getDisplayName(), NodeShapeVisualProperty.ROUND_TRIANGLE.getSerializableString());
+	private static final DNodeShape ROUND_DIAMOND = new DNodeShape(GraphGraphics.SHAPE_ROUND_DIAMOND,
+			NodeShapeVisualProperty.ROUND_DIAMOND.getDisplayName(), NodeShapeVisualProperty.ROUND_DIAMOND.getSerializableString());
+	private static final DNodeShape PENTAGON = new DNodeShape(GraphGraphics.SHAPE_PENTAGON,
+			NodeShapeVisualProperty.PENTAGON.getDisplayName(), NodeShapeVisualProperty.PENTAGON.getSerializableString());
+	private static final DNodeShape ROUND_PENTAGON = new DNodeShape(GraphGraphics.SHAPE_ROUND_PENTAGON,
+			NodeShapeVisualProperty.ROUND_PENTAGON.getDisplayName(), NodeShapeVisualProperty.ROUND_PENTAGON.getSerializableString());
+	private static final DNodeShape ROUND_HEXAGON = new DNodeShape(GraphGraphics.SHAPE_ROUND_HEXAGON,
+			NodeShapeVisualProperty.ROUND_HEXAGON.getDisplayName(), NodeShapeVisualProperty.ROUND_HEXAGON.getSerializableString());
+	private static final DNodeShape HEPTAGON = new DNodeShape(GraphGraphics.SHAPE_HEPTAGON,
+			NodeShapeVisualProperty.HEPTAGON.getDisplayName(), NodeShapeVisualProperty.HEPTAGON.getSerializableString());
+	private static final DNodeShape ROUND_HEPTAGON = new DNodeShape(GraphGraphics.SHAPE_ROUND_HEPTAGON,
+			NodeShapeVisualProperty.ROUND_HEPTAGON.getDisplayName(), NodeShapeVisualProperty.ROUND_HEPTAGON.getSerializableString());
+	private static final DNodeShape ROUND_OCTAGON = new DNodeShape(GraphGraphics.SHAPE_ROUND_OCTAGON,
+			NodeShapeVisualProperty.ROUND_OCTAGON.getDisplayName(), NodeShapeVisualProperty.ROUND_OCTAGON.getSerializableString());
+	private static final DNodeShape TAG = new DNodeShape(GraphGraphics.SHAPE_TAG,
+			NodeShapeVisualProperty.TAG.getDisplayName(), NodeShapeVisualProperty.TAG.getSerializableString());
+	private static final DNodeShape ROUND_TAG = new DNodeShape(GraphGraphics.SHAPE_ROUND_TAG,
+			NodeShapeVisualProperty.ROUND_TAG.getDisplayName(), NodeShapeVisualProperty.ROUND_TAG.getSerializableString());
+
 	// Ding specific node shapes.
 	public static final DNodeShape VEE = new DNodeShape(GraphGraphics.SHAPE_VEE, "V", "VEE");
 
@@ -75,6 +96,16 @@ public class DNodeShape implements NodeShape {
 		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.PARALLELOGRAM, PARALLELOGRAM);
 		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_RECTANGLE, ROUND_RECTANGLE);
 		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.TRIANGLE, TRIANGLE);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_TRIANGLE, ROUND_TRIANGLE);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_DIAMOND, ROUND_DIAMOND);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.PENTAGON, PENTAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_PENTAGON, ROUND_PENTAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_HEXAGON, ROUND_HEXAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.HEPTAGON, HEPTAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_HEPTAGON, ROUND_HEPTAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_OCTAGON, ROUND_OCTAGON);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.TAG, TAG);
+		DEF_SHAPE_MAP.put(NodeShapeVisualProperty.ROUND_TAG, ROUND_TAG);
 		DEF_SHAPE_MAP.put(VEE, VEE);
 	}
 

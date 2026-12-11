@@ -157,13 +157,20 @@ public class ViewUtils {
 			// Adjust bounds for some of the shapes
 			if (shape.equals(NodeShapeVisualProperty.ELLIPSE)||
 			    shape.equals(NodeShapeVisualProperty.HEXAGON)||
-					shape.equals(NodeShapeVisualProperty.OCTAGON)) {
+			    shape.equals(NodeShapeVisualProperty.ROUND_HEXAGON)||
+			    shape.equals(NodeShapeVisualProperty.OCTAGON)||
+			    shape.equals(NodeShapeVisualProperty.ROUND_OCTAGON)||
+			    shape.equals(NodeShapeVisualProperty.PENTAGON)||
+			    shape.equals(NodeShapeVisualProperty.ROUND_PENTAGON)||
+			    shape.equals(NodeShapeVisualProperty.HEPTAGON)||
+			    shape.equals(NodeShapeVisualProperty.ROUND_HEPTAGON)) {
 				// Note that in general, the correct forumla is height * Math.sqrt(2), but
 				// I'm fudging a little since the correct formula only applies when the
 				// nodes are at the bounding box
 				height = height*Math.sqrt(1.5);
 				width = width*Math.sqrt(1.5);
-			} else if(shape.equals(NodeShapeVisualProperty.DIAMOND)) {
+			} else if(shape.equals(NodeShapeVisualProperty.DIAMOND) ||
+			          shape.equals(NodeShapeVisualProperty.ROUND_DIAMOND)) {
 				height = height*Math.sqrt(2);
 				width = width*Math.sqrt(2);
 			}
