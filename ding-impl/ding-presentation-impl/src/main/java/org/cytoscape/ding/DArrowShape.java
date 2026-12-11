@@ -60,7 +60,12 @@ public enum DArrowShape {
 	DELTA_SHORT_2("Delta Short 2", "DELTA_SHORT_2", ArrowShapeVisualProperty.DELTA_SHORT_2),
 	ARROW_SHORT("Arrow Short", "ARROW_SHORT", ArrowShapeVisualProperty.ARROW_SHORT),
 	DIAMOND_SHORT_1("Diamond Short 1", "DIAMOND_SHORT_1", ArrowShapeVisualProperty.DIAMOND_SHORT_1),
-	DIAMOND_SHORT_2("Diamond Short 2", "DIAMOND_SHORT_2", ArrowShapeVisualProperty.DIAMOND_SHORT_2);
+	DIAMOND_SHORT_2("Diamond Short 2", "DIAMOND_SHORT_2", ArrowShapeVisualProperty.DIAMOND_SHORT_2),
+	MIM_CLEAVAGE("MIM Cleavage", "MIM_CLEAVAGE", ArrowShapeVisualProperty.MIM_CLEAVAGE),
+	MIM_BRANCHING_LEFT("MIM Branching Left", "MIM_BRANCHING_LEFT", ArrowShapeVisualProperty.MIM_BRANCHING_LEFT),
+	MIM_BRANCHING_RIGHT("MIM Branching Right", "MIM_BRANCHING_RIGHT", ArrowShapeVisualProperty.MIM_BRANCHING_RIGHT),
+	MIM_TRANSCRIPTION_TRANSLATION("MIM Transcription-Translation", "MIM_TRANSCRIPTION_TRANSLATION",
+			ArrowShapeVisualProperty.MIM_TRANSCRIPTION_TRANSLATION);
 	
 
 	private final String displayName;

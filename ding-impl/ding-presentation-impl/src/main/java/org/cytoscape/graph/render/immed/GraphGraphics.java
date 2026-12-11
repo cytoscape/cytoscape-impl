@@ -36,6 +36,7 @@ import org.cytoscape.graph.render.immed.arrow.DiscArrow;
 import org.cytoscape.graph.render.immed.arrow.HalfBottomArrow;
 import org.cytoscape.graph.render.immed.arrow.HalfCircleArrow;
 import org.cytoscape.graph.render.immed.arrow.HalfTopArrow;
+import org.cytoscape.graph.render.immed.arrow.MimArrow;
 import org.cytoscape.graph.render.immed.arrow.NoArrow;
 import org.cytoscape.graph.render.immed.arrow.SquareArrow;
 import org.cytoscape.graph.render.immed.arrow.TeeArrow;
@@ -197,6 +198,10 @@ public final class GraphGraphics {
 		arrows.put(ArrowShapeVisualProperty.OPEN_SQUARE, new SquareArrow());
 		arrows.put(ArrowShapeVisualProperty.CROSS_DELTA, new CrossDeltaArrow());
 		arrows.put(ArrowShapeVisualProperty.CROSS_OPEN_DELTA, new CrossDeltaArrow());
+		arrows.put(ArrowShapeVisualProperty.MIM_CLEAVAGE, new MimArrow(MimArrow.Type.CLEAVAGE));
+		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_LEFT, new MimArrow(MimArrow.Type.BRANCHING_LEFT));
+		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_RIGHT, new MimArrow(MimArrow.Type.BRANCHING_RIGHT));
+		arrows.put(ArrowShapeVisualProperty.MIM_TRANSCRIPTION_TRANSLATION, new MimArrow(MimArrow.Type.TRANSCRIPTION_TRANSLATION));
 	}
 
 
