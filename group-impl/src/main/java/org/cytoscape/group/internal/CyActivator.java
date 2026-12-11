@@ -155,6 +155,7 @@ public class CyActivator extends AbstractCyActivator {
 
 		GroupDataCollapseHandler gdcHandler = new GroupDataCollapseHandler(cyGroupManager, cyGroupSettings);
 		registerService(bc, gdcHandler, GroupAboutToCollapseListener.class, new Properties());
+		registerService(bc, gdcHandler, GroupCollapsedListener.class, new Properties());
 
 		// Listen for double-click
 		GroupViewDoubleClickListener gvsListener = new GroupViewDoubleClickListener(cyGroupManager, cyGroupSettings);

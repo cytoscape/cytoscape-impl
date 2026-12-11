@@ -35,6 +35,7 @@ import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.CyGroupAggregationManager;
 import org.cytoscape.group.data.AttributeHandlingType;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
 
@@ -68,7 +69,11 @@ public class IntegerListAggregator extends AbstractAggregator<List<Integer>> {
 
 		public Class<?> getSupportedListType() {return Integer.class;}
 
-		public List<Integer>  aggregate(CyTable table, CyGroup group, CyColumn column) {
+		public List<Integer> aggregate(CyTable table, CyGroup group, CyColumn column) {
+			return aggregate(table, group.getNodeList(), group.getGroupNode(), column);
+		}
+
+		public List<Integer> aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column) {
 			Class<?> listType = column.getListElementType();
 			List <Integer> agg = new ArrayList<Integer>();
 			List <List<Integer>> aggMed = new ArrayList<>();
@@ -82,7 +87,7 @@ public class IntegerListAggregator extends AbstractAggregator<List<Integer>> {
 
 			// Loop processing
 			int nodeCount = 0;
-			for (CyNode node: group.getNodeList()) {
+			for (CyIdentifiable node: sources) {
 				List<?> list = table.getRow(node.getSUID()).getList(column.getName(), listType);
 				if (list == null) continue;
 				int index = 0;
@@ -159,7 +164,7 @@ public class IntegerListAggregator extends AbstractAggregator<List<Integer>> {
 			}
 
 			if (aggregation != null)
-				table.getRow(group.getGroupNode().getSUID()).set(column.getName(), aggregation);
+				if (target != null) table.getRow(target.getSUID()).set(column.getName(), aggregation);
 
 			return aggregation;
 		}

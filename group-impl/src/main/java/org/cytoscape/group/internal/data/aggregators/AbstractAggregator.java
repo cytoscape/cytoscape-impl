@@ -27,7 +27,10 @@ package org.cytoscape.group.internal.data.aggregators;
 import org.cytoscape.group.CyGroup;
 import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.AttributeHandlingType;
+import java.util.List;
+
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyTable;
 
 public abstract class AbstractAggregator<T> implements Aggregator {
@@ -42,6 +45,16 @@ public abstract class AbstractAggregator<T> implements Aggregator {
 		}
 
 		abstract public T aggregate(CyTable table, CyGroup group, CyColumn column);
+
+		/**
+		 * Aggregates the values of a column over some rows of a table, such as
+		 * the edges a meta-edge stands for.
+		 *
+		 * @param sources the rows to aggregate
+		 * @param target the row to set to the result, or null to only return it
+		 * @return the aggregated value, or null if there's none
+		 */
+		abstract public T aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column);
 
 		public String toString() {return type.toString();}
 

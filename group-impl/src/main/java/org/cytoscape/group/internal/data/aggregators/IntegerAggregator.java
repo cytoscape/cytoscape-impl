@@ -33,10 +33,11 @@ import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.CyGroupAggregationManager;
 import org.cytoscape.group.data.AttributeHandlingType;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
 
-public class IntegerAggregator extends AbstractAggregator {
+public class IntegerAggregator extends AbstractAggregator<Integer> {
 		static AttributeHandlingType[] supportedTypes = {
 			AttributeHandlingType.NONE,
 			AttributeHandlingType.AVG,
@@ -63,6 +64,10 @@ public class IntegerAggregator extends AbstractAggregator {
 		public Class getSupportedType() {return Integer.class;}
 
 		public Integer aggregate(CyTable table, CyGroup group, CyColumn column) {
+			return aggregate(table, group.getNodeList(), group.getGroupNode(), column);
+		}
+
+		public Integer aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column) {
 			double aggregation = 0.0;
 			int count = 0;
 			List<Integer> valueList = null;
@@ -83,7 +88,7 @@ public class IntegerAggregator extends AbstractAggregator {
 			}
 
 			// Loop processing
-			for (CyNode node: group.getNodeList()) {
+			for (CyIdentifiable node: sources) {
 				Integer v = table.getRow(node.getSUID()).get(column.getName(), Integer.class);
 				if (v == null) continue;
 				double value = v.doubleValue();
@@ -121,7 +126,7 @@ public class IntegerAggregator extends AbstractAggregator {
 			}
 
 			Integer v = new Integer((int)aggregation);
-			table.getRow(group.getGroupNode().getSUID()).set(column.getName(), v);
+			if (target != null) table.getRow(target.getSUID()).set(column.getName(), v);
 			return v;
 		}
 }

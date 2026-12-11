@@ -32,10 +32,11 @@ import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.CyGroupAggregationManager;
 import org.cytoscape.group.data.AttributeHandlingType;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
 
-public class NoneAggregator extends AbstractAggregator {
+public class NoneAggregator extends AbstractAggregator<Object> {
 		static AttributeHandlingType[] supportedTypes = {
 			AttributeHandlingType.NONE,
 		};
@@ -57,6 +58,10 @@ public class NoneAggregator extends AbstractAggregator {
 		}
 
 		public Object aggregate(CyTable table, CyGroup group, CyColumn column) {
+			return aggregate(table, group.getNodeList(), group.getGroupNode(), column);
+		}
+
+		public Object aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column) {
 			return null;
 		}
 }

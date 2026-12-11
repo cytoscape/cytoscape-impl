@@ -19,6 +19,8 @@ import org.cytoscape.group.events.GroupAddedListener;
 import org.cytoscape.group.internal.CyGroupImpl;
 import org.cytoscape.group.internal.CyGroupManagerImpl;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyEdge;
+import org.cytoscape.model.CyNetworkTableManager;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
@@ -96,6 +98,9 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 	final static String DEFAULT_INTEGER_LIST_AGGREGATION = "defaultIntegerListAggregation";
 	final static String DEFAULT_LONG_LIST_AGGREGATION = "defaultLongListAggregation";
 	final static String DEFAULT_DOUBLE_LIST_AGGREGATION = "defaultDoubleListAggregation";
+	/** Marks an edge column in saved aggregation overrides. */
+	public static final String EDGE_COLUMN_PREFIX = "edge:";
+
 	final static String OVERRIDE_AGGREGATION = "overrideColumnAggregations";
 
 	Map<Class<?>, Aggregator<?>> allGroupDefaultMap;
@@ -433,9 +438,10 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 				return get(allGroupOverrideMap, column, null);
 			}
 			// We don't, so see if there is a default property
-			if (allGroupOverridePropertyMap.containsKey(column.getName())) {
+			String key = getOverrideKey(column);
+			if (allGroupOverridePropertyMap.containsKey(key)) {
 				// Great!  Now add that to our allGroupOverrideMap
-				String aggrName = allGroupOverridePropertyMap.get(column.getName());
+				String aggrName = allGroupOverridePropertyMap.get(key);
 				Aggregator<?> aggr;
 				if (column.getType().isAssignableFrom(List.class))
 					aggr = cyAggManager.getListAggregator(column.getListElementType(), aggrName);
@@ -752,7 +758,7 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 				return;
 
 			for (CyColumn column: overrides.keySet()) {
-				aggrOverrideSettings.add(column.getName()+"="+overrides.get(column).toString());
+				aggrOverrideSettings.add(getOverrideKey(column)+"="+overrides.get(column).toString());
 			}
 
 			// currentNetwork.getRow(group.getGroupNode(), CyNetwork.HIDDEN_ATTRS).set(AGGREGATION_OVERRIDE_SETTINGS, aggrOverrideSettings);
@@ -811,7 +817,7 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 
 		List<String> aggrOverrideSettings = table.getRow(suid).getList(AGGREGATION_OVERRIDE_SETTINGS, String.class);
 		if (aggrOverrideSettings != null && aggrOverrideSettings.size() > 0) {
-			for (String setting: aggrSettings) {
+			for (String setting: aggrOverrideSettings) {
 				updateAggrOverrideSetting(group, setting);
 			}
 		}
@@ -871,10 +877,16 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 		CyNetwork currentNetwork = appMgr.getCurrentNetwork();
 		if (currentNetwork == null) 
 			return;
-		CyColumn column = currentNetwork.getDefaultNodeTable().getColumn(pair[0]);
+		if (pair.length != 2)
+			return;
+		CyColumn column = getOverrideColumn(currentNetwork, pair[0]);
 		if (column == null)
 			return;
-		Aggregator<?> def = cyAggManager.getAggregator(column.getType(), pair[1]);
+		Aggregator<?> def;
+		if (column.getType().isAssignableFrom(List.class))
+			def = cyAggManager.getListAggregator(column.getListElementType(), pair[1]);
+		else
+			def = cyAggManager.getAggregator(column.getType(), pair[1]);
 		if (def == null)
 			return;
 
@@ -887,15 +899,41 @@ public class CyGroupSettingsImpl implements GroupAddedListener,
 	 **************************************************************************/
 
 	/**
+	 * The name an aggregation override is saved under: the column name for node
+	 * columns, and {@link #EDGE_COLUMN_PREFIX} and the column name for edge
+	 * columns, so the two don't clash.
+	 */
+	public String getOverrideKey(CyColumn column) {
+		return isEdgeColumn(column) ? EDGE_COLUMN_PREFIX + column.getName() : column.getName();
+	}
+
+	/**
+	 * The node or edge column of the network an override key names, or null.
+	 */
+	public CyColumn getOverrideColumn(CyNetwork network, String key) {
+		if (network == null || key == null)
+			return null;
+		if (key.startsWith(EDGE_COLUMN_PREFIX))
+			return network.getDefaultEdgeTable().getColumn(key.substring(EDGE_COLUMN_PREFIX.length()));
+		return network.getDefaultNodeTable().getColumn(key);
+	}
+
+	private boolean isEdgeColumn(CyColumn column) {
+		var tableMgr = cyGroupManager.getService(CyNetworkTableManager.class);
+		Class<?> type = tableMgr != null ? tableMgr.getTableType(column.getTable()) : null;
+		return CyEdge.class.equals(type);
+	}
+
+	/**
 	 * Encode the override attributes
 	 */
 	public String encodeAggregationOverrides() {
 		String str = "";
 		for (CyColumn column: allGroupOverrideMap.keySet()) {
 			if (str.length() == 0)
-				str = column.getName()+"="+allGroupOverrideMap.get(column).toString();
+				str = getOverrideKey(column)+"="+allGroupOverrideMap.get(column).toString();
 			else
-				str += "\t"+column.getName()+"="+allGroupOverrideMap.get(column).toString();
+				str += "\t"+getOverrideKey(column)+"="+allGroupOverrideMap.get(column).toString();
 		}
 		return str;
 	}

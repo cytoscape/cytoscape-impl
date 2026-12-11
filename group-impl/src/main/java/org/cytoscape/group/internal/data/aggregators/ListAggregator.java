@@ -35,10 +35,11 @@ import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.CyGroupAggregationManager;
 import org.cytoscape.group.data.AttributeHandlingType;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
 
-public class ListAggregator extends AbstractAggregator {
+public class ListAggregator extends AbstractAggregator<List> {
 		static AttributeHandlingType[] supportedTypes = {
 			AttributeHandlingType.NONE,
 			AttributeHandlingType.CONCAT,
@@ -62,6 +63,10 @@ public class ListAggregator extends AbstractAggregator {
 		public Class getSupportedType() {return List.class;}
 
 		public List aggregate(CyTable table, CyGroup group, CyColumn column) {
+			return aggregate(table, group.getNodeList(), group.getGroupNode(), column);
+		}
+
+		public List aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column) {
 			Class listType = column.getListElementType();
 			List <Object> agg = new ArrayList<Object>();
 			Set <Object> aggset = new HashSet<Object>();
@@ -72,7 +77,7 @@ public class ListAggregator extends AbstractAggregator {
 			// Initialization
 
 			// Loop processing
-			for (CyNode node: group.getNodeList()) {
+			for (CyIdentifiable node: sources) {
 				List<Object> list = table.getRow(node.getSUID()).getList(column.getName(), listType);
 				if (list == null) continue;
 				for (Object value: list) {
@@ -93,7 +98,7 @@ public class ListAggregator extends AbstractAggregator {
 				aggregation = new ArrayList<Object>(aggset);
 
 			if (aggregation != null)
-				table.getRow(group.getGroupNode().getSUID()).set(column.getName(), aggregation);
+				if (target != null) table.getRow(target.getSUID()).set(column.getName(), aggregation);
 
 			return aggregation;
 		}

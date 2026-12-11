@@ -29,13 +29,14 @@ import org.cytoscape.group.data.Aggregator;
 import org.cytoscape.group.data.CyGroupAggregationManager;
 import org.cytoscape.group.data.AttributeHandlingType;
 import org.cytoscape.model.CyColumn;
+import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTable;
 
 import java.util.Arrays;
 import java.util.List;
 
-public class BooleanAggregator extends AbstractAggregator {
+public class BooleanAggregator extends AbstractAggregator<Boolean> {
 		static AttributeHandlingType[] supportedTypes = {
 			AttributeHandlingType.NONE,
 			AttributeHandlingType.AND,
@@ -60,6 +61,10 @@ public class BooleanAggregator extends AbstractAggregator {
 
 		@Override
 		public Boolean aggregate(CyTable table, CyGroup group, CyColumn column) {
+			return aggregate(table, group.getNodeList(), group.getGroupNode(), column);
+		}
+
+		public Boolean aggregate(CyTable table, List<? extends CyIdentifiable> sources, CyIdentifiable target, CyColumn column) {
 			if (type == AttributeHandlingType.NONE) return null;
 
 			// Initialization
@@ -67,7 +72,7 @@ public class BooleanAggregator extends AbstractAggregator {
 			boolean first = true;
 
 			// Loop processing
-			for (CyNode node: group.getNodeList()) {
+			for (CyIdentifiable node: sources) {
 				Boolean v = table.getRow(node.getSUID()).get(column.getName(), Boolean.class);
 				if (v == null) continue;
 				boolean value = v.booleanValue();
@@ -90,7 +95,7 @@ public class BooleanAggregator extends AbstractAggregator {
 			// Post processing
 
 			Boolean v = new Boolean(aggregation);
-			table.getRow(group.getGroupNode().getSUID()).set(column.getName(), v);
+			if (target != null) table.getRow(target.getSUID()).set(column.getName(), v);
 			return v;
 		}
 }

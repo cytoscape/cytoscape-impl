@@ -141,14 +141,18 @@ public class CyGroupAggregationSettings {
 	         dependsOn="enableAttributeAggregation=true", 
 	         params="displayState=collapsed", gravity=20.0)
 	public ListSingleSelection<String> getAttrSelection() {
-		// Now, build the list of attributes -- we'll focus on 
-		// node attributes for now
+		// Now, build the list of attributes: node columns, then edge columns
+		// (which are aggregated into meta-edges), marked "edge:"
 		List<String> attrList = new ArrayList<String>();
 		currentNetwork = appMgr.getCurrentNetwork();
 		if (currentNetwork != null) {
 			for (CyColumn column: currentNetwork.getDefaultNodeTable().getColumns()) {
 				if (column.getName().equals(CyNetwork.SUID)) continue;
 				attrList.add(column.getName());
+			}
+			for (CyColumn column: currentNetwork.getDefaultEdgeTable().getColumns()) {
+				if (column.getName().equals(CyNetwork.SUID)) continue;
+				attrList.add(CyGroupSettingsImpl.EDGE_COLUMN_PREFIX + column.getName());
 			}
 		} else {
 			attrList.add("No attributes available");
@@ -177,8 +181,7 @@ public class CyGroupAggregationSettings {
 
 		// Get the attribute from the selection
 		String columnName = attrSelection.getSelectedValue();
-		CyTable nodeTable = currentNetwork.getDefaultNodeTable();
-		CyColumn column = nodeTable.getColumn(columnName);
+		CyColumn column = settings.getOverrideColumn(currentNetwork, columnName);
 		if (column == null) return "-- No Such Column -- ";
 
 		if (aggregationType != null) {
@@ -234,8 +237,7 @@ public class CyGroupAggregationSettings {
 		    aggregationType == null || aggregationType.getSelectedValue() == null) return;
 		
 		String columnName = attrSelection.getSelectedValue();
-		CyTable nodeTable = currentNetwork.getDefaultNodeTable();
-		CyColumn column = nodeTable.getColumn(columnName);
+		CyColumn column = settings.getOverrideColumn(currentNetwork, columnName);
 		Aggregator<?> agg = aggregationType.getSelectedValue();
 		overrides.put(column, agg);
 	}
