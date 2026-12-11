@@ -580,7 +580,9 @@ public class CyAnnotator implements SessionAboutToBeSavedListener, CustomGraphic
 			
 			if (annotation instanceof ArrowAnnotationImpl) {
 				var arrow = (ArrowAnnotationImpl) annotation;
-				arrow.getSource().addArrow(arrow);
+				
+				if (arrow.getSource() != null) // null for an arrow or line that starts at a point
+					arrow.getSource().addArrow(arrow);
 				CanvasID canvas;
 				
 				if (arrow.getCanvas() != null) {

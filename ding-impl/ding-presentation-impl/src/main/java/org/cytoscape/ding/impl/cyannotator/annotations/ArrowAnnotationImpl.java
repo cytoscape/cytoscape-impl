@@ -7,6 +7,7 @@ import java.awt.Composite;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Paint;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Line2D;
 import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
@@ -53,6 +54,8 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 	private float lineWidth = 1.0f;
 
 	private DingAnnotation source;
+	/** Set instead of source when the arrow starts at a point on the canvas. */
+	private Point2D sourcePoint;
 	private ArrowType sourceType = ArrowType.NONE;
 	private AnchorType sourceAnchorType = AnchorType.ANCHOR;
 	private Paint sourceColor;
@@ -69,10 +72,15 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 
 	private Line2D arrowLine;
 
+	/** The end points when resizing started (see saveBounds) */
+	private Point2D initialSourcePoint;
+	private Point2D initialTargetPoint;
+
 	public static final String ARROWCOLOR = "lineColor";
 	protected static final String ARROWTHICKNESS = "lineThickness";
 
 	protected static final String SOURCEANN = "sourceAnnotation";
+	protected static final String SOURCEPOINT = "sourcePoint";
 	protected static final String SOURCETYPE = "sourceType";
 	protected static final String SOURCESIZE = "sourceSize";
 	public static final String SOURCECOLOR = "sourceColor";
@@ -128,6 +136,8 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 		if (argMap.containsKey(SOURCEANN)) {
 			var uuid = UUID.fromString(argMap.get(SOURCEANN));
 			source = cyAnnotator.getAnnotation(uuid);
+		} else if (argMap.containsKey(SOURCEPOINT)) {
+			sourcePoint = parsePoint(argMap.get(SOURCEPOINT));
 		}
 
 		// Source Arrow
@@ -142,11 +152,7 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 
 		// Figure out the target
 		if (argMap.containsKey(TARGETPOINT)) {
-			var point = argMap.get(TARGETPOINT);
-			var xy = point.split(",");
-			double x = Double.parseDouble(xy[0]);
-			double y = Double.parseDouble(xy[1]);
-			target = new Point2D.Double(x, y);
+			target = parsePoint(argMap.get(TARGETPOINT));
 		} else if (argMap.containsKey(TARGETANN)) {
 			var uuid = UUID.fromString(argMap.get(TARGETANN));
 			target = cyAnnotator.getAnnotation(uuid);
@@ -180,6 +186,8 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 
 		if (source != null)
 			argMap.put(SOURCEANN, source.getUUID().toString());
+		else if (sourcePoint != null)
+			argMap.put(SOURCEPOINT, formatPoint(sourcePoint));
 
 		argMap.put(SOURCETYPE, Integer.toString(sourceType.ordinal()));
 		argMap.put(SOURCESIZE, Double.toString(sourceSize));
@@ -188,8 +196,7 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 			argMap.put(SOURCECOLOR, ViewUtils.serialize(sourceColor));
 
 		if (target instanceof Point2D) {
-			var xy = (Point2D) target;
-			argMap.put(TARGETPOINT, Double.toString(xy.getX()) + "," + Double.toString(xy.getY()));
+			argMap.put(TARGETPOINT, formatPoint((Point2D) target));
 		} else if (target instanceof Annotation) {
 			argMap.put(TARGETANN, ((DingAnnotation) target).getUUID().toString());
 		} else if (target instanceof View) {
@@ -240,14 +247,132 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 	@Override
 	public void setSource(Annotation source) { 
 		if (this.source != null)
-			((DingAnnotation) source).removeArrow(this);
+			this.source.removeArrow(this);
 		
 		this.source = (DingAnnotation) source;
 
-		if (source != null)
+		if (source != null) {
+			sourcePoint = null;
 			source.addArrow(this);
+		}
 
 		update();
+	}
+
+	@Override
+	public Point2D getSourcePoint() {
+		return sourcePoint == null ? null : (Point2D) sourcePoint.clone();
+	}
+
+	@Override
+	public void setSourcePoint(Point2D point) {
+		if (point != null && source != null) {
+			source.removeArrow(this);
+			source = null;
+		}
+
+		sourcePoint = point == null ? null : new Point2D.Double(point.getX(), point.getY());
+		update();
+	}
+
+	/**
+	 * True if this arrow starts at a point rather than at an annotation. Such an
+	 * arrow moves, resizes and rotates with the selection; with a point target
+	 * as well, it is a free line.
+	 */
+	public boolean hasSourcePoint() {
+		return source == null && sourcePoint != null;
+	}
+
+	// Moving, resizing and rotating an arrow that starts at a point moves its
+	// end points. (Other arrows follow their source and target, so they ignore these.)
+
+	@Override
+	public void setLocation(double x, double y) {
+		if (hasSourcePoint()) {
+			double dx = x - getX();
+			double dy = y - getY();
+			
+			if (dx != 0.0 || dy != 0.0) {
+				sourcePoint.setLocation(sourcePoint.getX() + dx, sourcePoint.getY() + dy);
+				
+				if (target instanceof Point2D) {
+					var t = (Point2D) target;
+					target = new Point2D.Double(t.getX() + dx, t.getY() + dy);
+				}
+			}
+		}
+		
+		super.setLocation(x, y);
+	}
+
+	@Override
+	public void moveAnnotation(Point2D location) {
+		if (hasSourcePoint())
+			setLocation(location.getX(), location.getY());
+	}
+
+	@Override
+	public void saveBounds() {
+		super.saveBounds();
+		initialSourcePoint = getSourcePoint();
+		initialTargetPoint = target instanceof Point2D ? (Point2D) ((Point2D) target).clone() : null;
+	}
+
+	@Override
+	public void resizeAnnotationRelative(Rectangle2D initialBounds, Rectangle2D outlineBounds) {
+		if (!hasSourcePoint() || initialSourcePoint == null)
+			return;
+
+		sourcePoint = scale(initialSourcePoint, initialBounds, outlineBounds);
+
+		if (initialTargetPoint != null && target instanceof Point2D)
+			target = scale(initialTargetPoint, initialBounds, outlineBounds);
+
+		update();
+	}
+
+	/** Maps a point in the initial bounds to the same relative place in the new bounds. */
+	private static Point2D scale(Point2D p, Rectangle2D from, Rectangle2D to) {
+		double x = from.getWidth() > 0.0
+				? to.getX() + (p.getX() - from.getX()) * to.getWidth() / from.getWidth()
+				: p.getX() + to.getX() - from.getX();
+		double y = from.getHeight() > 0.0
+				? to.getY() + (p.getY() - from.getY()) * to.getHeight() / from.getHeight()
+				: p.getY() + to.getY() - from.getY();
+		return new Point2D.Double(x, y);
+	}
+
+	@Override
+	public void setRotation(double rotation) {
+		if (hasSourcePoint() && rotation != getRotation() && arrowLine != null) {
+			// Turn the line about its middle. The rotation is kept as well, so that
+			// the selection's rotate handle works from where the line is now,
+			// but it isn't applied when drawing.
+			var turn = AffineTransform.getRotateInstance(Math.toRadians(rotation - getRotation()),
+					arrowLine.getBounds2D().getCenterX(), arrowLine.getBounds2D().getCenterY());
+			sourcePoint = turn.transform(sourcePoint, null);
+
+			if (target instanceof Point2D)
+				target = turn.transform((Point2D) target, null);
+		}
+
+		super.setRotation(rotation);
+	}
+
+	@Override
+	public Rectangle2D getRotatedBounds() {
+		// The end points are already turned, so the bounds are too
+		return hasSourcePoint() ? getBounds() : super.getRotatedBounds();
+	}
+
+	private static Point2D parsePoint(String point) {
+		var xy = point.split(",");
+		return new Point2D.Double(Double.parseDouble(xy[0].trim()), Double.parseDouble(xy[1].trim()));
+	}
+
+	private static String formatPoint(Point2D p) {
+		return Double.toString(p.getX()) + "," + Double.toString(p.getY());
 	}
 	
 	@Override
@@ -466,7 +591,7 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 	}
 
 	public void drawArrow(Graphics g, boolean isPrinting) {
-		if ((source == null || target == null) && !usedForPreviews)
+		if (((source == null && sourcePoint == null) || target == null) && !usedForPreviews)
 			return;
 
 		if (!usedForPreviews && !isPrinting)
@@ -541,7 +666,7 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 		}
 
 		// Update our bounds
-		if (source != null && target != null) {
+		if ((source != null || sourcePoint != null) && target != null) {
 			arrowLine = getArrowLine(target, source);
 			
 			if (arrowLine != null) {
@@ -549,7 +674,19 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 				double y1 = arrowLine.getY1();
 				double x2 = arrowLine.getX2();
 				double y2 = arrowLine.getY2();
-				setLocation((int) (Math.min(x1, x2) - xOffset), (int) (Math.min(y1, y2) - yOffset));
+
+				if (hasSourcePoint()) {
+					// Keep a little room around a line with no arrowheads, so that
+					// a horizontal or vertical line can still be picked and resized
+					double pad = Math.max(lineWidth, 2.0);
+					xOffset = Math.max(xOffset, pad);
+					yOffset = Math.max(yOffset, pad);
+					// Not rounded, and not through our setLocation, which would move the end points
+					super.setLocation(Math.min(x1, x2) - xOffset, Math.min(y1, y2) - yOffset);
+				} else {
+					super.setLocation((int) (Math.min(x1, x2) - xOffset), (int) (Math.min(y1, y2) - yOffset));
+				}
+
 				setSize(Math.abs(x1 - x2) + xOffset * 2, Math.abs(y1 - y2) + yOffset * 2);
 			}
 		}
@@ -561,7 +698,10 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 			return new Line2D.Double(10.0, getHeight() / 2, getWidth() - 20.0, getHeight() / 2);
 
 		Point2D targetPoint = null;
-		Point2D sourceCenter = centerPoint(source.getBounds());
+		Point2D sourceCenter = source != null ? centerPoint(source.getBounds()) : sourcePoint;
+		
+		if (sourceCenter == null)
+			return null;
 		
 		if (target instanceof Point2D) {
 			targetPoint = (Point2D) target;
@@ -580,11 +720,17 @@ public class ArrowAnnotationImpl extends AbstractAnnotation implements ArrowAnno
 			targetPoint = findFace(sourceCenter, nodeBounds, targetAnchorType, targetType, arrowSize);
 		}
 
+		if (targetPoint == null)
+			return null;
+		
+		if (source == null)
+			return new Line2D.Double(sourceCenter, targetPoint);
+		
 		var sourceBounds = source.getBounds();
 		double arrowSize = getArrowSize(sourceType, sourceSize);
-		var sourcePoint = findFace(targetPoint, sourceBounds, sourceAnchorType, sourceType, arrowSize);
+		var start = findFace(targetPoint, sourceBounds, sourceAnchorType, sourceType, arrowSize);
 		
-		return targetPoint != null ? new Line2D.Double(sourcePoint, targetPoint) : null;
+		return new Line2D.Double(start, targetPoint);
 	}
 	
 	private double getArrowSize(ArrowType type, double defaultArrowSize) {

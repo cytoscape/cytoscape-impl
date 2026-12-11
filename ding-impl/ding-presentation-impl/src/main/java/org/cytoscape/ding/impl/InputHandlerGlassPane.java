@@ -1476,7 +1476,19 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 					annotations.remove(arrow);
 
 				// Target can be another annotation, a node, or just a point.
-				if (!annotations.isEmpty()) {
+				// With Shift held, a line from a point is kept exactly horizontal or vertical.
+				var sourcePoint = arrow.getSourcePoint();
+
+				if (e.isShiftDown() && sourcePoint != null) {
+					var p = re.getTransform().getNodeCoordinates(mousePoint);
+					double dx = p.getX() - sourcePoint.getX();
+					double dy = p.getY() - sourcePoint.getY();
+
+					if (Math.abs(dx) >= Math.abs(dy))
+						arrow.setTarget(new Point2D.Double(p.getX(), sourcePoint.getY()));
+					else
+						arrow.setTarget(new Point2D.Double(sourcePoint.getX(), p.getY()));
+				} else if (!annotations.isEmpty()) {
 					arrow.setTarget(annotations.get(0));
 				} else if (overNode(mousePoint)) {
 					var overNode = re.getPicker().getNodeAt(mousePoint);

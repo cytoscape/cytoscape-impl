@@ -86,6 +86,18 @@ public class DuplicateAnnotationsTask extends AbstractTask {
 			
 			// Update target/source of new Arrows, because they are created with the original references
 			for (var arrow : newArrows) {
+				if (arrow.hasSourcePoint()) {
+					// An arrow or line that starts at a point is copied on its own,
+					// shifted like other annotations
+					var tgt = arrow.getTarget();
+					
+					if (tgt instanceof DingAnnotation && oldNewMap.containsKey(tgt))
+						arrow.setTarget(oldNewMap.get(tgt));
+					
+					arrow.moveAnnotation(new Point2D.Double(arrow.getX() + SHIFT, arrow.getY() + SHIFT));
+					continue;
+				}
+				
 				var src = oldNewMap.get(arrow.getSource());
 				
 				if (src != null && annotator.contains(src)/*it could be an arrow we just removed*/) {
@@ -131,7 +143,8 @@ public class DuplicateAnnotationsTask extends AbstractTask {
 		if (copy instanceof ArrowAnnotation) {
 			// Force source/target to be same references as the ones from the original arrow,
 			// because, for some reason, the copy seems to get different ones sometimes (???)
-			((ArrowAnnotation) copy).setSource(((ArrowAnnotation) a).getSource());
+			if (((ArrowAnnotation) a).getSource() != null)
+				((ArrowAnnotation) copy).setSource(((ArrowAnnotation) a).getSource());
 			
 			var tgt = ((ArrowAnnotation) a).getTarget();
 			

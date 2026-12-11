@@ -70,6 +70,10 @@ public class UpdateAnnotationTask extends AbstractTask implements ObservableTask
 	// Image annotation values
 	@ContainsTunables
 	public ImageAnnotationTunables imageTunables;
+
+	// Arrow annotation values
+	@ContainsTunables
+	public ArrowAnnotationTunables arrowTunables;
 	
 	private Annotation updatedAnnotation;
 	
@@ -95,7 +99,7 @@ public class UpdateAnnotationTask extends AbstractTask implements ObservableTask
 			standardTunables = new StandardAnnotationTunables();
 			shapeTunables = new ShapeAnnotationTunables();
 		} else if (type.equals(ArrowAnnotation.class)) {
-			// Ignore...
+			arrowTunables = new ArrowAnnotationTunables();
 		} else if (type.equals(GroupAnnotation.class)) {
 			standardTunables = new StandardAnnotationTunables();
 		}
@@ -151,7 +155,20 @@ public class UpdateAnnotationTask extends AbstractTask implements ObservableTask
 			}
 		}
 		
-		if (annotation != null) {
+		if (annotation instanceof ArrowAnnotation && arrowTunables != null) {
+			// Errors here are reported to the caller (e.g. through cyREST), so don't catch them
+			arrowTunables.update(tm, (ArrowAnnotation) annotation, view, annotationManager);
+			
+			if (arrowTunables.canvas != null && view != null) {
+				// rebuild the tree after changing the canvas, as below
+				var cyAnnotator = serviceRegistrar.getService(DingRenderer.class).getRenderingEngine(view).getCyAnnotator();
+				cyAnnotator.getAnnotationTree().resetZOrder();
+				cyAnnotator.fireAnnotationsReordered();
+			}
+			
+			annotation.update();
+			updatedAnnotation = annotation;
+		} else if (annotation != null) {
 			try {
 				updateAnnotation(tm, annotation, view);
 			} catch (Exception e) {
@@ -183,7 +200,7 @@ public class UpdateAnnotationTask extends AbstractTask implements ObservableTask
 			standardTunables.update(tm, annotation);
 		}
 		
-		if (standardTunables.canvas != null && view != null) {
+		if (standardTunables != null && standardTunables.canvas != null && view != null) {
 			// need to rebuild the tree AFTER changing the canvas
 			var dingRenderer = serviceRegistrar.getService(DingRenderer.class);
 			var re = dingRenderer.getRenderingEngine(view);

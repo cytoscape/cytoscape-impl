@@ -545,15 +545,6 @@ public class AnnotationMainPanel extends JPanel implements CytoPanelComponent2 {
 		getBackgroundLayerPanel().update(annotationTree, Annotation.BACKGROUND);
 		getForegroundLayerPanel().update(annotationTree, Annotation.FOREGROUND);
 		
-		// Enable/disable annotation add buttons
-		if (isEnabled()) {
-			// The ArrowAnnotation requires at least one other annotation before it can be added
-			var btn = buttonMap.get(ArrowAnnotation.class);
-
-			if (btn != null)
-				btn.setEnabled(getAnnotationCount() > 0);
-		}
-		
 		// Editor panel
 		updateEditor();
 		
@@ -1593,7 +1584,7 @@ public class AnnotationMainPanel extends JPanel implements CytoPanelComponent2 {
 						text = "New " + (btn.getFactory().getName()) + ": ";
 						
 						if (ArrowAnnotation.class.equals(btn.getFactory().getType()))
-							text += "Click another annotation in the view...";
+							text += "Click an annotation to start an arrow from it, or anywhere else to start a line...";
 						else
 							text += "Click anywhere on the view to add it...";
 						
@@ -1602,7 +1593,10 @@ public class AnnotationMainPanel extends JPanel implements CytoPanelComponent2 {
 				}
 			} else if (editingAnnotation instanceof ArrowAnnotationImpl
 					&& ((ArrowAnnotationImpl) editingAnnotation).getCyAnnotator().getRepositioningArrow() != null) {
-				text += "Click another annotation or node to create the arrow...";
+				if (((ArrowAnnotationImpl) editingAnnotation).getSourcePoint() != null)
+					text += "Click an annotation, a node or anywhere on the view to end the line (hold Shift to keep it horizontal or vertical)...";
+				else
+					text += "Click an annotation, a node or anywhere on the view to end the arrow...";
 			} else if (isEditMode()) {
 				var name = editingAnnotation.getName();
 				text = "Edit ";

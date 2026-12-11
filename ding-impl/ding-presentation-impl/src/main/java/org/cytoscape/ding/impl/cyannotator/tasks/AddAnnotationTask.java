@@ -9,7 +9,6 @@ import org.cytoscape.ding.impl.DRenderingEngine;
 import org.cytoscape.ding.impl.cyannotator.annotations.ArrowAnnotationImpl;
 import org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation;
 import org.cytoscape.ding.impl.cyannotator.create.AbstractDingAnnotationFactory;
-import org.cytoscape.ding.impl.cyannotator.create.ArrowAnnotationFactory;
 import org.cytoscape.ding.impl.cyannotator.create.ImageAnnotationFactory;
 import org.cytoscape.ding.impl.cyannotator.ui.AnnotationMediator;
 import org.cytoscape.ding.impl.cyannotator.utils.ViewUtils;
@@ -85,10 +84,6 @@ public class AddAnnotationTask extends AbstractTask {
 					if (annotation == null)
 						return;
 				} else {
-					if (annotationFactory instanceof ArrowAnnotationFactory
-							&& (source == null || source instanceof ArrowAnnotation))
-						return; // e.g. cannot create an arrow when the user did not click another annotation first!
-					
 					annotation = annotationFactory.createAnnotation(annotationFactory.getType(), view, emptyMap());
 					tm.setStatusMessage("Created annotation: " + annotation.getName());
 				}
@@ -101,8 +96,12 @@ public class AddAnnotationTask extends AbstractTask {
 					editor.apply(annotation);
 				
 				if (annotation instanceof ArrowAnnotationImpl) {
-					// Arrow...
-					((ArrowAnnotationImpl) annotation).setSource(source);
+					// Arrow... It starts at the annotation the user clicked, or if they
+					// clicked anywhere else, at that point: a free line
+					if (source != null && !(source instanceof ArrowAnnotation))
+						((ArrowAnnotationImpl) annotation).setSource(source);
+					else
+						((ArrowAnnotationImpl) annotation).setSourcePoint(re.getTransform().getNodeCoordinates(location));
 					
 					cyAnnotator.addAnnotation(annotation);
 					

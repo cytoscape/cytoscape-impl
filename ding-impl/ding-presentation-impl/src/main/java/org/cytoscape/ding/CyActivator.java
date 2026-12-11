@@ -85,6 +85,7 @@ import org.cytoscape.view.presentation.RenderingEngineManager;
 import org.cytoscape.view.presentation.annotations.Annotation;
 import org.cytoscape.view.presentation.annotations.AnnotationFactory;
 import org.cytoscape.view.presentation.annotations.AnnotationManager;
+import org.cytoscape.view.presentation.annotations.ArrowAnnotation;
 import org.cytoscape.view.presentation.annotations.BoundedTextAnnotation;
 import org.cytoscape.view.presentation.annotations.GroupAnnotation;
 import org.cytoscape.view.presentation.annotations.ImageAnnotation;
@@ -648,6 +649,60 @@ public class CyActivator extends AbstractCyActivator {
 			props.setProperty(COMMAND_DESCRIPTION, "Deletes an annotation from a view.");
 			props.setProperty(COMMAND_LONG_DESCRIPTION, "Deletes an annotation from a view.");
 
+			registerService(bc, factory, TaskFactory.class, props);
+		}
+
+		{
+			// Annotation add arrow
+			var factory = new AddAnnotationTaskFactory(annotationManager, arrowAnnotationFactory);
+			var props = new Properties();
+			props.setProperty(COMMAND_NAMESPACE, "annotation");
+			props.setProperty(COMMAND, "add arrow");
+			props.setProperty(COMMAND_SUPPORTS_JSON, "true");
+			props.setProperty(COMMAND_DESCRIPTION, "Adds an arrow or line annotation");
+			props.setProperty(COMMAND_LONG_DESCRIPTION,
+					"Adds an arrow annotation to a view. The view must be specified. The arrow starts at an annotation "
+					+ "(sourceAnnotation) or a point (sourceX, sourceY), and ends at an annotation (targetAnnotation), "
+					+ "a node (targetNode) or a point (targetX, targetY). An arrow from a point to a point is a free line; "
+					+ "set sourceArrow and targetArrow to \"No Arrow\" for a plain line. The target end has an open arrowhead "
+					+ "unless targetArrow is given.");
+			props.setProperty(COMMAND_EXAMPLE_JSON, "{"+
+                                              "\"type\": \"org.cytoscape.view.presentation.annotations.ArrowAnnotation\","+
+                                              "\"uuid\": \"6c0a3cd5-1c7e-4b4e-8f7a-0a1d1f0c5e2b\","+
+                                              "\"name\": \"Arrow 1\","+
+                                              "\"canvas\": \"foreground\","+
+                                              "\"sourcePoint\": \"100.0,200.0\","+
+                                              "\"targetPoint\": \"300.0,250.0\","+
+                                              "\"lineColor\": \"#000000\","+
+                                              "\"lineThickness\": \"2.0\","+
+                                              "\"sourceType\": \"5\","+
+                                              "\"targetType\": \"4\""+
+                                              "}");
+			registerService(bc, factory, TaskFactory.class, props);
+		}
+		{
+			// Annotation update arrow
+			var factory = new UpdateAnnotationTaskFactory(ArrowAnnotation.class, serviceRegistrar);
+			var props = new Properties();
+			props.setProperty(COMMAND_NAMESPACE, "annotation");
+			props.setProperty(COMMAND, "update arrow");
+			props.setProperty(COMMAND_SUPPORTS_JSON, "true");
+			props.setProperty(COMMAND_DESCRIPTION, "Updates an arrow or line annotation.");
+			props.setProperty(COMMAND_LONG_DESCRIPTION,
+					"Updates an arrow annotation, changing the given properties. Either end can be moved to an "
+					+ "annotation or a point, and the target end to a node.");
+			props.setProperty(COMMAND_EXAMPLE_JSON, "{"+
+                                              "\"type\": \"org.cytoscape.view.presentation.annotations.ArrowAnnotation\","+
+                                              "\"uuid\": \"6c0a3cd5-1c7e-4b4e-8f7a-0a1d1f0c5e2b\","+
+                                              "\"name\": \"Arrow 1\","+
+                                              "\"canvas\": \"foreground\","+
+                                              "\"sourcePoint\": \"100.0,200.0\","+
+                                              "\"targetPoint\": \"300.0,250.0\","+
+                                              "\"lineColor\": \"#000000\","+
+                                              "\"lineThickness\": \"2.0\","+
+                                              "\"sourceType\": \"5\","+
+                                              "\"targetType\": \"4\""+
+                                              "}");
 			registerService(bc, factory, TaskFactory.class, props);
 		}
 

@@ -76,6 +76,10 @@ public class DuplicateAnnotationsTaskFactory implements NetworkViewTaskFactory {
 			for (var a : annotations) {
 				// It cannot contain only arrows without at least their sources being duplicated as well
 				if (a instanceof ArrowAnnotation) {
+					// An arrow or line that starts at a point can be copied on its own
+					if (((ArrowAnnotation) a).getSourcePoint() != null)
+						return true;
+					
 					// Check the source of the arrow (is it also included in the list?)
 					var src = ((ArrowAnnotation) a).getSource();
 					

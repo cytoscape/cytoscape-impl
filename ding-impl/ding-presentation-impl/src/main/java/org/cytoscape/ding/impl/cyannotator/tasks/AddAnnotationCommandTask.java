@@ -13,6 +13,7 @@ import org.cytoscape.ding.impl.cyannotator.create.ShapeAnnotationFactory;
 import org.cytoscape.ding.impl.cyannotator.create.TextAnnotationFactory;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.presentation.annotations.Annotation;
+import org.cytoscape.view.presentation.annotations.ArrowAnnotation;
 import org.cytoscape.view.presentation.annotations.AnnotationFactory;
 import org.cytoscape.view.presentation.annotations.AnnotationManager;
 import org.cytoscape.view.presentation.annotations.BoundedTextAnnotation;
@@ -80,8 +81,8 @@ public class AddAnnotationCommandTask extends AbstractTask implements Observable
   public ImageAnnotationTunables imageTunables = null;
 
   // Arrow annotation values
-  // @ContainsTunables
-  // public ArrowAnnotationTunables arrowTunables = null;
+  @ContainsTunables
+  public ArrowAnnotationTunables arrowTunables = null;
 
 	public AddAnnotationCommandTask(
 			final AnnotationManager annotationManager,
@@ -107,6 +108,7 @@ public class AddAnnotationCommandTask extends AbstractTask implements Observable
          standardTunables = new StandardAnnotationTunables();
          shapeTunables = new ShapeAnnotationTunables();
        } else if (annotationFactory instanceof ArrowAnnotationFactory) {
+         arrowTunables = new ArrowAnnotationTunables();
        }
     }
     } catch (Exception e) { e.printStackTrace(); }
@@ -118,6 +120,23 @@ public class AddAnnotationCommandTask extends AbstractTask implements Observable
 
     if (view == null) {
       tm.setStatusMessage("No view selected");
+      return;
+    }
+
+    if (annotationFactory instanceof ArrowAnnotationFactory) {
+      // Errors here are reported to the caller (e.g. through cyREST), so don't catch them
+      if (!arrowTunables.hasSource())
+        throw new IllegalArgumentException("Give sourceAnnotation, or sourceX and sourceY");
+      if (!arrowTunables.hasTarget())
+        throw new IllegalArgumentException("Give targetAnnotation, targetNode, or targetX and targetY");
+
+      var arrow = ((ArrowAnnotationFactory) annotationFactory).createAnnotation(ArrowAnnotation.class, view,
+          new java.util.HashMap<>());
+      // A new arrow defaults to an open arrowhead at the target, as in the Annotations panel
+      arrow.setArrowType(ArrowAnnotation.ArrowEnd.TARGET, "Open Arrow");
+      arrowTunables.update(tm, arrow, view, annotationManager);
+      annotationManager.addAnnotation(arrow);
+      newAnnotation = arrow;
       return;
     }
 
@@ -140,7 +159,6 @@ public class AddAnnotationCommandTask extends AbstractTask implements Observable
       var args = standardTunables.getArgMap(tm);
       args.putAll(shapeTunables.getArgMap(tm));
       newAnnotation = ((ShapeAnnotationFactory)annotationFactory).createAnnotation(ShapeAnnotation.class, view, args);
-    } else if (annotationFactory instanceof ArrowAnnotationFactory) {
     }
 
     annotationManager.addAnnotation(newAnnotation);
