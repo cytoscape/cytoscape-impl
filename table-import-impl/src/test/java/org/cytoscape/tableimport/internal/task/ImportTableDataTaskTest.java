@@ -8,8 +8,13 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -189,6 +194,87 @@ public class ImportTableDataTaskTest {
 		}
 	}
 
+	// ---- CYTOSCAPE-12903 ----
+
+	@Test
+	public void testCopiedCountIsRowsNotValues() throws Exception {
+		createNetwork("File A", "File B", "Unrelated");
+		var source = createSourceTable();
+		source.createColumn("second", String.class, false);
+		source.getRow("File A").set("second", "x");
+
+		for (var where : List.of(ImportTableDataTask.NETWORK_COLLECTION, ImportTableDataTask.NETWORK_SELECTION)) {
+			var monitor = mock(TaskMonitor.class);
+			var task = newTask(where, source);
+			task.run(monitor);
+			// Two nodes matched; with two columns each that used to say 4
+			verify(monitor).setStatusMessage("Copied 2 rows");
+			assertFalse(where, task.isNothingImported());
+		}
+	}
+
+	@Test
+	public void testNothingImportedWhenNoKeysMatch() throws Exception {
+		createNetwork("Unrelated 1", "Unrelated 2");
+
+		for (var where : List.of(ImportTableDataTask.NETWORK_COLLECTION, ImportTableDataTask.NETWORK_SELECTION))
+			assertTrue(where, runImport(where).isNothingImported());
+	}
+
+	@Test
+	public void testNoTimedPopUpWhenRetryIsOffered() throws Exception {
+		createNetwork("Unrelated");
+
+		for (var where : List.of(ImportTableDataTask.NETWORK_COLLECTION, ImportTableDataTask.NETWORK_SELECTION)) {
+			var monitor = mock(TaskMonitor.class);
+			var task = newTask(where, createSourceTable());
+			task.setRetryOffered(true);
+			task.run(monitor);
+
+			// Whoever runs the task asks instead, so it only logs the warning
+			verify(monitor).showMessage(eq(TaskMonitor.Level.WARN), anyString());
+			verify(monitor, never()).showMessage(any(), anyString(), anyInt());
+		}
+	}
+
+	@Test
+	public void testSettingsCarryOverToANewTask() throws Exception {
+		var net = createNetwork("File A");
+		net.getDefaultNodeTable().createColumn("alias", String.class, false);
+
+		var first = newTask(ImportTableDataTask.NETWORK_SELECTION, createSourceTable());
+		first.getKeyColumnForMappingNetworkList().setSelectedValue("alias");
+		first.caseSensitiveNetworkKeys = false;
+		first.newTableName = "Renamed";
+
+		var second = newTask(ImportTableDataTask.NETWORK_COLLECTION, createSourceTable());
+		second.applySettings(first.getSettings());
+
+		assertEquals(ImportTableDataTask.NETWORK_SELECTION, second.getWhereImportTable().getSelectedValue());
+		assertEquals("alias", second.getKeyColumnForMappingNetworkList().getSelectedValue());
+		assertFalse(second.caseSensitiveNetworkKeys);
+		assertEquals("Renamed", second.newTableName);
+		assertEquals(List.of("Network"), second.getTargetNetworkList().getSelectedValues());
+		assertEquals("alias", second.getNetworkKeyColumn());
+	}
+
+	@Test
+	public void testSettingsThatNoLongerApplyAreSkipped() throws Exception {
+		createNetwork("File A");
+		var task = newTask(ImportTableDataTask.NETWORK_COLLECTION, createSourceTable());
+		var settings = task.getSettings();
+
+		var gone = new ImportTableDataTask.Settings(settings.whereImportTable(), "Deleted Collection",
+				settings.dataTypeTargetForNetworkCollection(), "no such column", true, List.of("Deleted Network"),
+				settings.dataTypeTargetForNetworkList(), "no such column", true, null);
+		task.applySettings(gone);
+
+		assertEquals("Network Collection", task.getTargetNetworkCollection().getSelectedValue());
+		assertEquals(settings.keyColumnForMapping(), task.getKeyColumnForMapping().getSelectedValue());
+		assertEquals(List.of("Network"), task.getTargetNetworkList().getSelectedValues());
+		assertEquals(settings.newTableName(), task.newTableName);
+	}
+
 	// ---- helpers ----
 
 	private CyNetwork createNetwork(String... nodeNames) {
@@ -226,6 +312,13 @@ public class ImportTableDataTaskTest {
 	}
 
 	private ImportTableDataTask runImport(String where, CyTable sourceTable) throws Exception {
+		var task = newTask(where, sourceTable);
+		task.run(tm);
+
+		return task;
+	}
+
+	private ImportTableDataTask newTask(String where, CyTable sourceTable) {
 		var reader = mock(CyTableReader.class);
 		when(reader.getTables()).thenReturn(new CyTable[] { sourceTable });
 
@@ -234,7 +327,6 @@ public class ImportTableDataTaskTest {
 
 		var task = new ImportTableDataTask(reader, context, serviceRegistrar);
 		task.getWhereImportTable().setSelectedValue(where);
-		task.run(tm);
 
 		return task;
 	}

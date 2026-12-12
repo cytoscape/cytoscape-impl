@@ -109,6 +109,9 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 	public static final String NETWORK_COLLECTION = "To a Network Collection";
 	public static final String NETWORK_SELECTION = "To selected networks only";
 	public static final String UNASSIGNED_TABLE = "To an unassigned table";
+
+	private static final String NO_ROWS_MESSAGE =
+			"No rows copied!! Check that 'Key Column for Network' matches imported key column and check the column name doesn't conflict";
 	
 	private CyTableReader reader;
 	private final TableImportContext tableImportContext;
@@ -125,6 +128,28 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 	private List<CreatedColumn> createdColumns;
 
 	private record CreatedColumn(CyTable table, String name) {}
+
+	/** Whoever runs this task will offer to try again if nothing matches, so don't pop up a warning. */
+	private boolean retryOffered;
+	/** True once the task has run and matched no rows (so imported nothing). */
+	private boolean nothingImported;
+
+	/**
+	 * The choices made in this task's part of the import dialog, so a new task can start with them when
+	 * the import is tried again (CYTOSCAPE-12903).
+	 */
+	public record Settings(
+			String whereImportTable,
+			String targetNetworkCollection,
+			TableType dataTypeTargetForNetworkCollection,
+			String keyColumnForMapping,
+			boolean caseSensitiveNetworkCollectionKeys,
+			List<String> targetNetworkList,
+			TableType dataTypeTargetForNetworkList,
+			String keyColumnForMappingNetworkList,
+			boolean caseSensitiveNetworkKeys,
+			String newTableName
+	) {}
 
 	
 	public ListSingleSelection<String> whereImportTable;
@@ -351,6 +376,91 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 		init();
 	}
 	
+	public Settings getSettings() {
+		return new Settings(
+				selected(whereImportTable),
+				selected(targetNetworkCollection),
+				selected(dataTypeTargetForNetworkCollection),
+				selected(keyColumnForMapping),
+				caseSensitiveNetworkCollectionKeys,
+				targetNetworkList != null ? new ArrayList<>(targetNetworkList.getSelectedValues()) : null,
+				selected(dataTypeTargetForNetworkList),
+				selected(keyColumnForMappingNetworkList),
+				caseSensitiveNetworkKeys,
+				newTableName
+		);
+	}
+
+	/**
+	 * Makes the same choices as {@link #getSettings()} described, as far as they're still possible.
+	 */
+	public void applySettings(Settings settings) {
+		if (settings == null)
+			return;
+
+		select(whereImportTable, settings.whereImportTable());
+
+		if (networksPresent) {
+			// The key column lists depend on the network and table choices, so set those first
+			select(targetNetworkCollection, settings.targetNetworkCollection());
+			select(dataTypeTargetForNetworkCollection, settings.dataTypeTargetForNetworkCollection());
+			updateKeyColumnForMapping();
+			select(keyColumnForMapping, settings.keyColumnForMapping());
+			caseSensitiveNetworkCollectionKeys = settings.caseSensitiveNetworkCollectionKeys();
+
+			if (settings.targetNetworkList() != null && targetNetworkList != null) {
+				var names = new ArrayList<>(settings.targetNetworkList());
+				names.retainAll(targetNetworkList.getPossibleValues());
+
+				if (!names.isEmpty())
+					targetNetworkList.setSelectedValues(names);
+			}
+
+			select(dataTypeTargetForNetworkList, settings.dataTypeTargetForNetworkList());
+			updateKeyColumnForMappingNetworkList();
+			select(keyColumnForMappingNetworkList, settings.keyColumnForMappingNetworkList());
+			caseSensitiveNetworkKeys = settings.caseSensitiveNetworkKeys();
+		}
+
+		if (settings.newTableName() != null)
+			newTableName = settings.newTableName();
+
+		if (tableImportContext != null)
+			tableImportContext.setKeyRequired(isKeyMandatory());
+	}
+
+	private static <T> T selected(ListSingleSelection<T> list) {
+		return list != null ? list.getSelectedValue() : null;
+	}
+
+	private static <T> void select(ListSingleSelection<T> list, T value) {
+		if (list != null && value != null && list.getPossibleValues().contains(value))
+			list.setSelectedValue(value);
+	}
+
+	/**
+	 * Set when whoever runs this task offers to try the import again if it matches nothing, in place of
+	 * the warning this task would pop up.
+	 */
+	public void setRetryOffered(boolean retryOffered) {
+		this.retryOffered = retryOffered;
+	}
+
+	/** Whether the task ran and matched no rows, so imported nothing. */
+	public boolean isNothingImported() {
+		return nothingImported;
+	}
+
+	/** The network key column chosen for the import, for messages. */
+	public String getNetworkKeyColumn() {
+		var where = selected(whereImportTable);
+
+		if (NETWORK_SELECTION.equals(where))
+			return selected(keyColumnForMappingNetworkList);
+
+		return selected(keyColumnForMapping);
+	}
+
 	private final void init() {
 		this.name2NetworkMap = new HashMap<>();
 		this.name2RootMap = new HashMap<>();
@@ -517,20 +627,19 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 
 			if (rowsCopied > 0) {
 				tm.setStatusMessage("Copied " + rowsCopied + " rows");
+			} else if (retryOffered) {
+				tm.showMessage(TaskMonitor.Level.WARN, NO_ROWS_MESSAGE);
 			} else {
 				tm.setTitle("Possible import error!");
-				tm.showMessage(
-						TaskMonitor.Level.ERROR,
-						"No rows copied!! Check that 'Key Column for Network' matches imported key column and check the column name doesn't conflict",
-						10
-				);
-				// try { Thread.sleep(5000); } catch (Exception e) {}
+				tm.showMessage(TaskMonitor.Level.ERROR, NO_ROWS_MESSAGE, 10);
 			}
 
 			// Nothing was imported, so don't leave behind any empty columns created by this import
 			// (only when importing from a reader: the virtual-column merge of a global table never counts rows)
-			if (byReader && rowsCopied == 0 && localRowsCopied == 0)
+			if (byReader && rowsCopied == 0 && localRowsCopied == 0) {
 				rollBack();
+				nothingImported = true;
+			}
 		} else if (where.matches(NETWORK_SELECTION)) {
 			try {
 				if (!targetNetworkList.getSelectedValues().isEmpty()) {
@@ -555,18 +664,17 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 			if (rowsCopied > 0) {
 				tm.setStatusMessage("Copied " + rowsCopied + " rows");
 			} else {
-				tm.showMessage(
-						TaskMonitor.Level.WARN,
-						"Copied 0 rows!! Check that 'Key Column for Network' matches imported key column and check the column name doesn't conflict",
-						10
-				);
-				// tm.setStatusMessage("Copied 0 rows!! Check that 'Key Column for Network'
-				// matches imported key column");
+				if (retryOffered)
+					tm.showMessage(TaskMonitor.Level.WARN, NO_ROWS_MESSAGE);
+				else
+					tm.showMessage(TaskMonitor.Level.WARN, NO_ROWS_MESSAGE, 10);
 
 				// Nothing was imported, so don't leave behind any empty columns created by this import
 				// (only when importing from a reader: the virtual-column merge of a global table never counts rows)
-				if (byReader)
+				if (byReader) {
 					rollBack();
+					nothingImported = true;
+				}
 			}
 
 		} else if (where.matches(UNASSIGNED_TABLE)) {
@@ -769,6 +877,7 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 				continue;
 
 			var sourceRow = sourceTable.getRow(key);
+			boolean copied = false;
 
 			for (var col : sourceColumns) {
 				if (col == sourceTable.getPrimaryKey())
@@ -778,9 +887,13 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 
 				if (targetColName != null && targetTable.getColumn(targetColName) != null) {
 					targetRow.set(targetColName, sourceRow.getRaw(col.getName()));
-					rowsCopied++;
+					copied = true;
 				}
 			}
+
+			// Count rows, not the values copied into them (CYTOSCAPE-12903)
+			if (copied)
+				rowsCopied++;
 		}
 		return rowsCopied;
 	}

@@ -2,6 +2,12 @@ package org.cytoscape.tableimport.internal.task;
 
 import java.beans.PropertyChangeListener;
 import java.beans.PropertyChangeSupport;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
+
+import org.cytoscape.tableimport.internal.reader.AttributeMappingParameters;
+import org.cytoscape.tableimport.internal.ui.TablePanelSettings;
 
 import org.cytoscape.tableimport.internal.task.ImportTableDataTask.TableType;
 
@@ -35,6 +41,13 @@ public class TableImportContext {
 	private TableType tableType;
 	
 	private final PropertyChangeSupport changes = new PropertyChangeSupport(this);
+
+	// The import dialog's settings, by the mapping parameters the dialog produced or will start from
+	// (CYTOSCAPE-12903). Weak, so settings for an import that was cancelled don't linger.
+	private final Map<AttributeMappingParameters, TablePanelSettings> usedSettings =
+			Collections.synchronizedMap(new WeakHashMap<>());
+	private final Map<AttributeMappingParameters, TablePanelSettings> pendingSettings =
+			Collections.synchronizedMap(new WeakHashMap<>());
 	
 	public TableImportContext() {
 		this(true);
@@ -63,6 +76,28 @@ public class TableImportContext {
 		this.tableType = tableType;
 	}
 	
+	/** Records the import dialog's settings that produced these mapping parameters. */
+	public void setUsedSettings(AttributeMappingParameters amp, TablePanelSettings settings) {
+		if (amp != null && settings != null)
+			usedSettings.put(amp, settings);
+	}
+
+	/** The settings of the import dialog that produced these mapping parameters, or null if none did. */
+	public TablePanelSettings getUsedSettings(AttributeMappingParameters amp) {
+		return amp != null ? usedSettings.get(amp) : null;
+	}
+
+	/** Asks the import dialog that starts from these mapping parameters to set itself up this way. */
+	public void setPendingSettings(AttributeMappingParameters amp, TablePanelSettings settings) {
+		if (amp != null && settings != null)
+			pendingSettings.put(amp, settings);
+	}
+
+	/** The settings an import dialog starting from these mapping parameters should use, once. */
+	public TablePanelSettings takePendingSettings(AttributeMappingParameters amp) {
+		return amp != null ? pendingSettings.remove(amp) : null;
+	}
+
 	public void addPropertyChangeListener(String propertyName, PropertyChangeListener listener) {
 		changes.addPropertyChangeListener(propertyName, listener);
 	}

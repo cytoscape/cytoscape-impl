@@ -63,6 +63,6 @@ public class LoadTableURLTaskFactoryImpl extends AbstractTaskFactory implements 
 		final CyTableReaderManager tableReaderMgr = serviceRegistrar.getService(CyTableReaderManager.class);
 		final CyTableReader reader = tableReaderMgr.getReader(uri, uri.toString());
 
-		return new TaskIterator(new CombineTableReaderAndMappingTask(reader, tableImportContext, serviceRegistrar));
+		return new TaskIterator(new CombineTableReaderAndMappingTask(reader, uri, tableImportContext, serviceRegistrar));
 	}
 }

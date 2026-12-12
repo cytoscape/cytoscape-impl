@@ -59,7 +59,7 @@ public class LoadTableFileTaskFactoryImpl extends AbstractTaskFactory
 		final CyTableReaderManager tableReaderMgr = serviceRegistrar.getService(CyTableReaderManager.class);
 		final CyTableReader reader = tableReaderMgr.getReader(file.toURI(), file.toURI().toString());
 
-		return new TaskIterator(new CombineTableReaderAndMappingTask(reader, tableImportContext, serviceRegistrar));
+		return new TaskIterator(new CombineTableReaderAndMappingTask(reader, file.toURI(), tableImportContext, serviceRegistrar));
 	}
 
 	@Override

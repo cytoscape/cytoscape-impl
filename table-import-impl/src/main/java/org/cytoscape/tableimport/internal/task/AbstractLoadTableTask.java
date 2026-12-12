@@ -58,7 +58,7 @@ abstract class AbstractLoadTableTask extends AbstractTask {
 		if (combine) {
 			taskMonitor.setStatusMessage("Importing Data Table...");
 			insertTasksAfterCurrentTask(
-					new CombineTableReaderAndMappingTask(reader, tableImportContext, serviceRegistrar));
+					new CombineTableReaderAndMappingTask(reader, uri, tableImportContext, serviceRegistrar));
 		} else {
 			taskMonitor.setStatusMessage("Loading Data Table...");
 			insertTasksAfterCurrentTask(

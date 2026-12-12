@@ -1598,6 +1598,87 @@ public class ImportTablePanel extends JPanel implements PropertyChangeListener, 
 		return mapping;
 	}
 
+	/**
+	 * The choices made in this panel, to set up a new panel for the same file the same way.
+	 */
+	public TablePanelSettings getPanelSettings() {
+		var preview = getPreviewPanel();
+
+		return new TablePanelSettings(
+				checkDelimiter(),
+				getDecimalSeparator(),
+				getCommentLinePrefix(),
+				((Number) getStartRowSpinner().getValue()).intValue(),
+				getTransferNameCheckBox().isSelected(),
+				preview.getSourceName(),
+				copy(preview.getAttributeNames()),
+				copy(preview.getTypes()),
+				copy(preview.getDataTypes()),
+				copy(preview.getListDelimiters()),
+				copy(preview.getNamespaces())
+		);
+	}
+
+	/**
+	 * Sets this panel up as {@link #getPanelSettings()} described another one for the same file. The
+	 * column settings are only applied if the file still has the same number of columns.
+	 */
+	public void applyPanelSettings(TablePanelSettings settings) {
+		if (settings == null)
+			return;
+
+		var delimiters = settings.delimiters() != null ? settings.delimiters() : List.<String>of();
+		var standard = List.of(
+				TextDelimiter.TAB.getDelimiter(),
+				TextDelimiter.COMMA.getDelimiter(),
+				TextDelimiter.SPACE.getDelimiter(),
+				TextDelimiter.SEMICOLON.getDelimiter()
+		);
+		var other = delimiters.stream().filter(d -> !standard.contains(d)).findFirst();
+		var separator = settings.decimalSeparator();
+
+		updating = true;
+
+		try {
+			tabCheckBox.setSelected(delimiters.contains(TextDelimiter.TAB.getDelimiter()));
+			commaCheckBox.setSelected(delimiters.contains(TextDelimiter.COMMA.getDelimiter()));
+			spaceCheckBox.setSelected(delimiters.contains(TextDelimiter.SPACE.getDelimiter()));
+			semicolonCheckBox.setSelected(delimiters.contains(TextDelimiter.SEMICOLON.getDelimiter()));
+			otherCheckBox.setSelected(other.isPresent());
+			otherDelimiterTextField.setText(other.orElse(""));
+
+			if (separator != null && separator == '.') {
+				dotDecimalSeparatorRadioButton.setSelected(true);
+			} else if (separator != null && separator == ',') {
+				commaDecimalSeparatorRadioButton.setSelected(true);
+			} else if (separator != null) {
+				otherDecimalSeparatorRadioButton.setSelected(true);
+				otherDecimalSeparatorTextField.setText(separator.toString());
+			}
+
+			getCommentLineTextField().setText(settings.commentPrefix() != null ? settings.commentPrefix() : "");
+			getStartRowSpinner().setValue(Math.max(1, settings.startRow()));
+			getTransferNameCheckBox().setSelected(settings.firstRowNames());
+		} finally {
+			updating = false;
+		}
+
+		try {
+			updatePreview();
+		} catch (IOException e) {
+			logger.error("Could not apply the previous import settings", e);
+			return;
+		}
+
+		getPreviewPanel().selectSheet(settings.sheetName());
+		useFirstRowAsNames(settings.firstRowNames());
+		getPreviewPanel().applyColumnSettings(settings);
+	}
+
+	private static <T> T[] copy(T[] array) {
+		return array != null ? Arrays.copyOf(array, array.length) : null;
+	}
+
 	private boolean isAttributeNamesValid(final String[] attrNames, final SourceColumnSemantic[] types) {
 		for (int i = 0; i < attrNames.length; i++) {
 			final String name = attrNames[i];

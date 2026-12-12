@@ -543,6 +543,65 @@ public class PreviewTablePanel extends JPanel {
 		}
 	}
 
+	/**
+	 * Shows the Excel sheet with this name, if there is one.
+	 */
+	public void selectSheet(String sheetName) {
+		if (sheetName == null)
+			return;
+
+		var combo = getSheetComboBox();
+
+		for (int i = 0; i < combo.getItemCount(); i++) {
+			var sheet = combo.getItemAt(i);
+
+			if (sheet != null && sheetName.equals(sheet.getSheetName())) {
+				if (combo.getSelectedIndex() != i)
+					combo.setSelectedIndex(i);  // reads the sheet
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Applies the column names, meanings and data types from earlier settings, if the table still has the
+	 * same number of columns.
+	 */
+	public void applyColumnSettings(TablePanelSettings settings) {
+		var model = (PreviewTableModel) getPreviewTable().getModel();
+		int count = model.getColumnCount();
+
+		if (types == null || types.length != count || settings.types() == null || settings.types().length != count)
+			return;
+
+		for (int i = 0; i < count; i++) {
+			if (settings.dataTypes() != null && settings.dataTypes()[i] != null)
+				setDataType(i, settings.dataTypes()[i]);
+			if (settings.listDelimiters() != null)
+				setListDelimiter(i, settings.listDelimiters()[i]);
+			if (settings.namespaces() != null && settings.namespaces()[i] != null)
+				setNamespace(i, settings.namespaces()[i]);
+
+			var name = settings.columnNames() != null ? settings.columnNames()[i] : null;
+
+			if (name != null && !name.equals(model.getColumnName(i)))
+				model.setColumnName(i, name);
+		}
+
+		// Setting a type that only one column can have (the key, say) takes it from any other column,
+		// so set those last
+		for (int i = 0; i < count; i++) {
+			if (settings.types()[i] != null && !settings.types()[i].isUnique())
+				setType(i, settings.types()[i]);
+		}
+		for (int i = 0; i < count; i++) {
+			if (settings.types()[i] != null && settings.types()[i].isUnique())
+				setType(i, settings.types()[i]);
+		}
+
+		update();
+	}
+
 	public void setFirstRowAsColumnNames() {
 		var model = (PreviewTableModel) getPreviewTable().getModel();
 		model.setFirstRowNames(true);

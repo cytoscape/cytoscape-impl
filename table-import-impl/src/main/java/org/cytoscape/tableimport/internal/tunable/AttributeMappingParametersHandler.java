@@ -114,6 +114,10 @@ public class AttributeMappingParametersHandler extends AbstractGUITunableHandler
 		}
 
 		panel.add(importTablePanel, BorderLayout.CENTER);
+
+		// Trying an import again: start with the settings used last time (CYTOSCAPE-12903)
+		if (tableImportContext != null)
+			importTablePanel.applyPanelSettings(tableImportContext.takePendingSettings(amp));
 	}
 
 	@Override
@@ -122,6 +126,10 @@ public class AttributeMappingParametersHandler extends AbstractGUITunableHandler
 			if (importTablePanel != null) {
 				amp = importTablePanel.getAttributeMappingParameters();
 				setValue(amp);
+
+				// Remember how the dialog was set up, in case the import has to be tried again
+				if (tableImportContext != null)
+					tableImportContext.setUsedSettings(amp, importTablePanel.getPanelSettings());
 			}
 		} catch (IllegalAccessException e) {
 			e.printStackTrace();
