@@ -1,9 +1,11 @@
 package org.cytoscape.prefuse.layouts.internal;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import org.cytoscape.model.CyNode;
@@ -53,6 +55,8 @@ import prefuse.util.force.StateMonitor;
  */
 public class ForceDirectedLayoutTask extends AbstractParallelPartitionLayoutTask {
 
+	private static final long SPREAD_SEED = 12345678L;
+	
 	// private ForceSimulator m_fsim;
 	private ForceDirectedLayout.Integrators integrator;
 	private final ForceDirectedLayoutContext context;
@@ -96,15 +100,10 @@ public class ForceDirectedLayoutTask extends AbstractParallelPartitionLayoutTask
 		// if (taskMonitor != null)
 		// 	taskMonitor.setStatusMessage("Partition " + part.getPartitionNumber() + ": Initializing...");
 		
-		ForceSimulator m_fsim = new ForceSimulator(monitor, context.isDeterministic);
-		m_fsim.addForce(new NBodyForce(monitor));
-		m_fsim.addForce(new SpringForce());
-		m_fsim.addForce(new DragForce());
-
 		// Calculate our edge weights
 		part.calculateEdgeWeights();
 		
-		m_fsim = new ForceSimulator(monitor, context.isDeterministic);
+		var m_fsim = new ForceSimulator(monitor, context.isDeterministic);
 		m_fsim.addForce(new NBodyForce(monitor));
 		m_fsim.addForce(new SpringForce());
 		m_fsim.addForce(new DragForce());
@@ -132,10 +131,11 @@ public class ForceDirectedLayoutTask extends AbstractParallelPartitionLayoutTask
 			}
 			
 			fitem.mass = getMassValue(ln);
-			fitem.location[0] = 0f;
-			fitem.location[1] = 0f;
 			m_fsim.addItem(fitem);
 		}
+		
+		// In node order, so the start is repeatable when the node list is sorted
+		spreadItems(nodeList.stream().map(forceItems::get).distinct().toList(), (float) context.defaultSpringLength);
 
 		// initialize edges
 		for (LayoutEdge e : edgeList) {
@@ -184,6 +184,25 @@ public class ForceDirectedLayoutTask extends AbstractParallelPartitionLayoutTask
 				ln.setY(fitem.location[1]);
 				part.moveNodeToLocation(ln);
 			}
+		}
+	}
+	
+	/**
+	 * Places the items at random in a disc, with about one spring length between neighbors.
+	 * The simulation used to start every item at (0,0), and the n-body quadtree then turns
+	 * into a chain as long as the number of items: building it and computing forces on it
+	 * take O(n²) until the items spread out, and its depth can overflow the stack.
+	 * The seed is fixed, so the result is repeatable.
+	 */
+	static void spreadItems(Collection<ForceItem> items, float springLength) {
+		var random = new Random(SPREAD_SEED);
+		double radius = Math.max(springLength, 1.0f) * Math.sqrt(items.size());
+		
+		for (var item : items) {
+			double angle = random.nextDouble() * 2.0 * Math.PI;
+			double r = radius * Math.sqrt(random.nextDouble());
+			item.location[0] = (float) (r * Math.cos(angle));
+			item.location[1] = (float) (r * Math.sin(angle));
 		}
 	}
 	

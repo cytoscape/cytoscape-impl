@@ -169,7 +169,7 @@ public class NBodyForce extends AbstractForce {
         
         // compute and squarify bounds of quadtree
         float x1 = Float.MAX_VALUE, y1 = Float.MAX_VALUE;
-        float x2 = Float.MIN_VALUE, y2 = Float.MIN_VALUE;
+        float x2 = -Float.MAX_VALUE, y2 = -Float.MAX_VALUE;
         Iterator<ForceItem> itemIter = fsim.getItems();
 		
         while (itemIter.hasNext()) {

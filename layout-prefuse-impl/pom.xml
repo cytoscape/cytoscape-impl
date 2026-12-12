@@ -89,6 +89,11 @@
 			<groupId>org.cytoscape</groupId>
 			<artifactId>layout-api</artifactId>
 		</dependency>
+		<dependency>
+			<groupId>junit</groupId>
+			<artifactId>junit</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 </project>
