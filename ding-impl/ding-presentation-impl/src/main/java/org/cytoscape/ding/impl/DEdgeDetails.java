@@ -491,6 +491,26 @@ public final class DEdgeDetails implements EdgeDetails {
 	}
 	
 	
+	/** The farthest the outermost of a group of parallel edges is pulled out, as a fraction of the distance between its nodes. */
+	static final double MAX_PARALLEL_EDGE_SPREAD = 0.25;
+
+	/**
+	 * The distance between neighboring parallel edges between two nodes. It's the size of the larger node,
+	 * as it has always been, unless that would pull the outermost edge farther out than
+	 * {@link #MAX_PARALLEL_EDGE_SPREAD} of the distance between the nodes: then the edges are packed closer,
+	 * so nodes that are close together don't get curves that balloon around them.
+	 * @param nodeSize the largest width or height of the two nodes
+	 * @param len the distance between the centers of the two nodes
+	 * @param autoBendEdges the number of edges between the two nodes that are bent automatically
+	 */
+	static double autoBendStep(double nodeSize, double len, int autoBendEdges) {
+		// Edge i is offset ((i + 1) / 2) steps, so the outermost of n edges is n / 2 steps out
+		int outermost = autoBendEdges / 2;
+		if (outermost == 0)
+			return nodeSize;
+		return Math.min(nodeSize, MAX_PARALLEL_EDGE_SPREAD * len / outermost);
+	}
+
 	@Override
 	public EdgeAnchors getAnchors(final CyNetworkViewSnapshot netView, final View<CyEdge> edgeView) {
 		if (edgeView == null)
@@ -632,13 +652,21 @@ public final class DEdgeDetails implements EdgeDetails {
 				break;
 
 						
+			// Edges between this pair that are bent automatically (no user handles)
+			int autoBendEdges = 0;
+			for (View<CyEdge> conEdge : conEdgeList) {
+				if (getNumAnchors(conEdge) == 0)
+					autoBendEdges++;
+			}
+
 			// This determines which side of the first edge and how far from the first
 			// edge the other edge should be placed.
 			// - Divide by 2 puts consecutive edges at the same distance from the center because of integer math.
 			// - Modulo puts consecutive edges on opposite sides.
-			// - Node size is for consistent scaling.
+			// - The step scales with node size, but is capped by the distance between the nodes (CYTOSCAPE-12542).
 			final float densityModifier = getStackingDensity(edgeView);
-			final double offset = (((inx + 1) / 2) * (inx % 2 == 0 ? 1 : -1) * nodeSize) * densityModifier;
+			final double step = autoBendStep(nodeSize, len, autoBendEdges);
+			final double offset = (((inx + 1) / 2) * (inx % 2 == 0 ? 1 : -1) * step) * densityModifier;
 			
 			// Depending on orientation sine or cosine. This adjusts the length
 			// of the offset according the appropriate X and Y dimensions.
