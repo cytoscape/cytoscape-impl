@@ -19,9 +19,12 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.ActionListener;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.Set;
 
 import javax.swing.BorderFactory;
@@ -44,6 +47,7 @@ import org.cytoscape.internal.model.SelectionMode;
 import org.cytoscape.internal.util.IconUtil;
 import org.cytoscape.internal.util.SimpleToolBarToggleButton;
 import org.cytoscape.internal.util.Util;
+import org.cytoscape.internal.view.util.ExportSize;
 import org.cytoscape.internal.view.util.ViewUtil;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.service.util.CyServiceRegistrar;
@@ -96,6 +100,7 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 	private JButton detachViewButton;
 	private JButton reattachViewButton;
 	private JButton exportButton;
+	private JLabel exportSizeLabel;
 	private JLabel currentLabel;
 	private JLabel viewTitleLabel;
 	private JTextField viewTitleTextField;
@@ -210,6 +215,8 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 		getDetachViewButton().setVisible(!isDetached() && !isComparing());
 		getReattachViewButton().setVisible(isDetached());
 		getExportButton().setVisible(!isComparing());
+		getExportSizeLabel().setVisible(!isComparing());
+		updateExportSize();
 		getGraphicsDetailButton().setVisible(
 				!isComparing() && 
 						Util.isVisualPropertySupported("NETWORK_FORCE_HIGH_DETAIL", CyNetwork.class, networkView,
@@ -458,6 +465,8 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 					.addPreferredGap(RELATED)
 					.addComponent(getExportButton(),PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
 					.addPreferredGap(RELATED)
+					.addComponent(getExportSizeLabel(), PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
+					.addPreferredGap(RELATED)
 					.addComponent(sep4, PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
 					.addPreferredGap(RELATED)
 					.addComponent(getGraphicsDetailButton(),PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
@@ -486,6 +495,7 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 							.addComponent(getViewTitleTextField(), PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
 							.addComponent(sep3, DEFAULT_SIZE, DEFAULT_SIZE, Short.MAX_VALUE)
 							.addComponent(getExportButton(),PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
+							.addComponent(getExportSizeLabel(), PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
 							.addComponent(sep4, DEFAULT_SIZE, DEFAULT_SIZE, Short.MAX_VALUE)
 							.addComponent(getGraphicsDetailButton(), PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
 							.addComponent(getSelectionModePanel(), PREFERRED_SIZE, DEFAULT_SIZE, PREFERRED_SIZE)
@@ -541,6 +551,45 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 		return exportButton;
 	}
 	
+	/**
+	 * How big the view comes out when exported, to help size networks for figures (CYTOSCAPE-12890).
+	 */
+	JLabel getExportSizeLabel() {
+		if (exportSizeLabel == null) {
+			exportSizeLabel = new JLabel();
+			exportSizeLabel.setFont(exportSizeLabel.getFont().deriveFont(LookAndFeelUtil.getSmallFontSize()));
+			exportSizeLabel.setForeground(UIManager.getColor("Label.infoForeground"));
+
+			// The size follows the window
+			getVisualizationContainer().addComponentListener(new ComponentAdapter() {
+				@Override
+				public void componentResized(ComponentEvent e) {
+					updateExportSize();
+				}
+			});
+		}
+
+		return exportSizeLabel;
+	}
+
+	private void updateExportSize() {
+		var view = getNetworkView();
+
+		if (view == null || Util.isDisposed(view))
+			return;
+
+		var width = view.getVisualProperty(BasicVisualLexicon.NETWORK_WIDTH);
+		var height = view.getVisualProperty(BasicVisualLexicon.NETWORK_HEIGHT);
+		var zoom = view.getVisualProperty(BasicVisualLexicon.NETWORK_SCALE_FACTOR);
+
+		if (width == null || height == null || zoom == null)
+			return;
+
+		var size = ExportSize.of(width, height, zoom);
+		getExportSizeLabel().setText(size.getLabel(ExportSize.usesInches(Locale.getDefault())));
+		getExportSizeLabel().setToolTipText(size.getToolTip());
+	}
+
 	JLabel getCurrentLabel() {
 		if (currentLabel == null) {
 			currentLabel = new JLabel(ICON_CIRCLE); // Just to get the preferred size with the icon font

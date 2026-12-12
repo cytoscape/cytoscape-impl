@@ -249,7 +249,7 @@ public class PDFWriter extends AbstractTask implements CyWriter {
 				AUTO.label, CUSTOM.label, LETTER.label, LEGAL.label, TABLOID.label, 
 				A0.label, A1.label, A2.label, A3.label, A4.label, A5.label
 		);
-		pageSize.setSelectedValue(LETTER.label);
+		pageSize.setSelectedValue(AUTO.label);  // The size the view is on screen (CYTOSCAPE-12890)
 
 		networkWidth  = engine.getViewModel().getVisualProperty(BasicVisualLexicon.NETWORK_WIDTH);
 		networkHeight = engine.getViewModel().getVisualProperty(BasicVisualLexicon.NETWORK_HEIGHT);
