@@ -216,10 +216,25 @@ public class CyGroupImpl implements CyGroup {
 			edges.size() == 0 && nodes.size() == 0 &&
 			np.getRootNetwork().equals(this.rootNetwork)) {
 
-			// See if we're already collapsed
-			if (network.containsNode(groupNode)) {
+			// See if we're already collapsed: the group node is shown and the members aren't. (With compound
+			// nodes an expanded group shows its group node too.)
+			boolean membersShown = false;
+			for (CyNode member: np.getNodeList()) {
+				if (network.containsNode(member)) {
+					membersShown = true;
+					break;
+				}
+			}
+			if (network.containsNode(groupNode) && !membersShown) {
 				// Yes, note it
 				collapseSet.add(network.getSUID());
+			}
+
+			// Edges between the group node and other nodes (other than our meta-edges) aren't
+			// saved with the group, so find them again; otherwise expanding drops them (CYTOSCAPE-13148)
+			for (CyEdge e: rootNetwork.getAdjacentEdgeList(groupNode, CyEdge.Type.ANY)) {
+				if (!isMeta(e))
+					memberEdges.add(e);
 			}
 		} else {
 			// Create the subnetwork
@@ -733,6 +748,11 @@ public class CyGroupImpl implements CyGroup {
 		for(CyEdge edge : externalEdges) {
 			subnet.getRootNetwork().restoreEdge(edge);
 		}
+		// Nor the edges between the group node and its members, or a session saved while
+		// the group is collapsed loses them (CYTOSCAPE-13148)
+		for (CyEdge edge : memberEdges) {
+			subnet.getRootNetwork().restoreEdge(edge);
+		}
 
 		final Set<CyIdentifiable> addedElements = new HashSet<>();
 
@@ -976,8 +996,10 @@ public class CyGroupImpl implements CyGroup {
 
 			// Add all of the member edges in
 			for (CyEdge e: memberEdges) {
-				subnet.addEdge(e);
-				addedElements.add(e);
+				if (subnet.containsNode(e.getSource()) && subnet.containsNode(e.getTarget())) {
+					subnet.addEdge(e);
+					addedElements.add(e);
+				}
 			}
 		}
 
@@ -1342,17 +1364,16 @@ public class CyGroupImpl implements CyGroup {
 		CyNode source = null;
 		CyNode target = null;
 
+		// Reuse an existing meta-edge, but not an ordinary edge the user drew to the group node (CYTOSCAPE-13148)
+		CyEdge existing = getMetaEdge(node, groupNode);
+		if (existing != null)
+			return existing;
+
 		if (isIncoming(edge)) {
-			if (rootNetwork.containsEdge(node, groupNode)) {
-				return rootNetwork.getConnectingEdgeList(node, groupNode, CyEdge.Type.ANY).get(0);
-			}
 			metaEdge = rootNetwork.addEdge(node, groupNode, edge.isDirected());
 			source = node;
 			target = groupNode;
 		} else {
-			if (rootNetwork.containsEdge(groupNode, node)) {
-				return rootNetwork.getConnectingEdgeList(groupNode, node, CyEdge.Type.ANY).get(0);
-			}
 			metaEdge = rootNetwork.addEdge(groupNode, node, edge.isDirected());
 			source = groupNode;
 			target = node;
