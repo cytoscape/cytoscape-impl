@@ -1,6 +1,8 @@
 package org.cytoscape.view.manual.internal.control.actions;
 
 import java.awt.event.ActionEvent;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 
@@ -65,11 +67,21 @@ public abstract class AbstractControlAction extends AbstractAction {
 		final List<View<CyNode>> selectedNodeViews = view != null ? Util.findSelectedNodes(view) : null;
 		
     undoSupport.postEdit(new LayoutEdit(action, view));
-		if (selectedNodeViews != null && !selectedNodeViews.isEmpty()) {
-			computeDimensions(selectedNodeViews);
-			control(selectedNodeViews);
-			view.updateView();
-		}
+		apply(view, selectedNodeViews);
+	}
+
+	/**
+	 * Moves the given nodes of the view, as the button does with the selected ones. Also used by the
+	 * layout align, distribute and stack commands (CYTOSCAPE-13105).
+	 */
+	public void apply(CyNetworkView view, Collection<View<CyNode>> nodeViews) {
+		if (view == null || nodeViews == null || nodeViews.isEmpty())
+			return;
+
+		var nodes = new ArrayList<>(nodeViews);  // Some actions sort it
+		computeDimensions(nodes);
+		control(nodes);
+		view.updateView();
 	}
 	
 	protected abstract void control(List<View<CyNode>> l);
