@@ -1,6 +1,7 @@
 package org.cytoscape.edge.bundler.internal;
 
 import static org.cytoscape.work.ServiceProperties.ENABLE_FOR;
+import static org.cytoscape.work.ServiceProperties.INSERT_SEPARATOR_BEFORE;
 import static org.cytoscape.work.ServiceProperties.MENU_GRAVITY;
 import static org.cytoscape.work.ServiceProperties.PREFERRED_MENU;
 import static org.cytoscape.work.ServiceProperties.TITLE;
@@ -66,6 +67,20 @@ public class CyActivator extends AbstractCyActivator {
 			props.setProperty(PREFERRED_MENU, "Layout.Bundle Edges[0.09]");
 			props.setProperty(MENU_GRAVITY, "13.0");
 			props.setProperty(TITLE, "Selected Edges Only");
+			registerAllServices(bc, factory, props);
+		}
+		// Fast KDE edge bundling (OpenCL when available, CPU otherwise)
+		final String[] kdeTitles = { "Fast (OpenCL): All Nodes and Edges", "Fast (OpenCL): Selected Nodes Only",
+				"Fast (OpenCL): Selected Edges Only" };
+		for (int sel = 0; sel < kdeTitles.length; sel++) {
+			KdeEdgeBundlerTaskFactory factory = new KdeEdgeBundlerTaskFactory(sel, serviceRegistrar);
+			Properties props = new Properties();
+			props.setProperty(ENABLE_FOR, "networkAndView");
+			props.setProperty(PREFERRED_MENU, "Layout.Bundle Edges[0.09]");
+			props.setProperty(MENU_GRAVITY, String.valueOf(21.0 + sel));
+			props.setProperty(TITLE, kdeTitles[sel]);
+			if (sel == 0)
+				props.setProperty(INSERT_SEPARATOR_BEFORE, "true");
 			registerAllServices(bc, factory, props);
 		}
 	}
