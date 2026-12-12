@@ -13,8 +13,6 @@ import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.task.AbstractNetworkViewTask;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.model.View;
-import org.cytoscape.view.vizmap.VisualMappingManager;
-import org.cytoscape.view.vizmap.VisualStyle;
 import org.cytoscape.work.TaskMonitor;
 import org.cytoscape.work.undo.UndoSupport;
 
@@ -83,9 +81,8 @@ public class HideTask extends AbstractNetworkViewTask {
 		
 		final UndoSupport undoSupport = serviceRegistrar.getService(UndoSupport.class);
 		final CyEventHelper eventHelper = serviceRegistrar.getService(CyEventHelper.class);
-		final VisualMappingManager vmMgr = serviceRegistrar.getService(VisualMappingManager.class);
 		
-		undoSupport.postEdit(new HideEdit(description, view, elements, false, eventHelper, vmMgr));
+		undoSupport.postEdit(new HideEdit(description, view, elements, false, eventHelper));
 		tm.setProgress(0.4);
 		
 		if (nodes != null)
@@ -97,20 +94,6 @@ public class HideTask extends AbstractNetworkViewTask {
 			HideUtils.setVisibleEdges(edges, false, view);
 		
 		tm.setProgress(0.8);
-		VisualStyle style = vmMgr.getVisualStyle(view);
-		
-		for (CyIdentifiable e: elements) {
-			View<? extends CyIdentifiable> ev = null;
-			
-			if (e instanceof CyNode)
-				ev = view.getNodeView((CyNode)e);
-			else if (e instanceof CyEdge)
-				ev = view.getEdgeView((CyEdge)e);
-			
-			if (ev != null)
-				style.apply(network.getRow(e), ev);
-		}
-
 		view.updateView();
 		tm.setProgress(1.0);
 	}

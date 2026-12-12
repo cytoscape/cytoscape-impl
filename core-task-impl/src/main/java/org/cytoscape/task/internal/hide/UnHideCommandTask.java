@@ -39,8 +39,6 @@ import org.cytoscape.util.json.CyJSONUtil;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.model.CyNetworkViewManager;
 import org.cytoscape.view.model.View;
-import org.cytoscape.view.vizmap.VisualMappingManager;
-import org.cytoscape.view.vizmap.VisualStyle;
 import org.cytoscape.work.AbstractTask;
 import org.cytoscape.work.ContainsTunables;
 import org.cytoscape.work.ObservableTask;
@@ -87,26 +85,15 @@ public class UnHideCommandTask extends AbstractTask implements ObservableTask {
 		// have to come up with a way to name views...
 		int nodeCount = 0;
 		int edgeCount = 0;
-		final VisualMappingManager vmMgr = serviceRegistrar.getService(VisualMappingManager.class);
 
 		for (CyNetworkView view: views) {
-			VisualStyle style = vmMgr.getVisualStyle(view);
-
 			if (nodes != null) {
 				HideUtils.setVisibleNodes(nodes, true, view);
 				nodeCount = nodes.size();
-				for (CyNode node: nodes) {
-					View<CyNode> nodeView = view.getNodeView(node);
-					style.apply(network.getRow(node), nodeView);
-				}
 			}
 			if (edges != null) {
 				HideUtils.setVisibleEdges(edges, true, view);
 				edgeCount = edges.size();
-				for (CyEdge edge: edges) {
-					View<CyEdge> edgeView = view.getEdgeView(edge);
-					style.apply(network.getRow(edge), edgeView);
-				}
 			}
 
 			view.updateView();

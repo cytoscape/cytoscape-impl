@@ -50,16 +50,14 @@ abstract class HideUtils {
 				view.getNodeView(n).setLockedValue(NODE_VISIBLE, false);
 			}
 
-			for (CyNode n2 : net.getNeighborList(n, CyEdge.Type.ANY)) {
-				for (CyEdge e : net.getConnectingEdgeList(n, n2, CyEdge.Type.ANY)) {
-					final View<CyEdge> ev = view.getEdgeView(e);
-					
-					if (visible)
-						ev.clearValueLock(EDGE_VISIBLE);
-					else {
-						view.getModel().getRow(ev.getModel()).set(CyNetwork.SELECTED, false);
-						ev.setLockedValue(EDGE_VISIBLE, false);
-					}
+			for (CyEdge e : net.getAdjacentEdgeList(n, CyEdge.Type.ANY)) {
+				final View<CyEdge> ev = view.getEdgeView(e);
+				
+				if (visible)
+					ev.clearValueLock(EDGE_VISIBLE);
+				else {
+					net.getRow(e).set(CyNetwork.SELECTED, false);
+					ev.setLockedValue(EDGE_VISIBLE, false);
 				}
 			}
 		}

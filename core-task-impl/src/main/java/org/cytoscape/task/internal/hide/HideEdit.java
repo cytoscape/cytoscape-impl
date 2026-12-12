@@ -40,7 +40,6 @@ import org.cytoscape.model.CyNode;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.model.View;
 import org.cytoscape.view.model.VisualProperty;
-import org.cytoscape.view.vizmap.VisualMappingManager;
 import org.cytoscape.work.undo.AbstractCyEdit;
 
 
@@ -52,18 +51,16 @@ final class HideEdit extends AbstractCyEdit {
 	private final boolean visible;
 	private final Map<View<? extends CyIdentifiable>, Boolean> previousStates;
 	private final CyEventHelper eventHelper;
-	private final VisualMappingManager vmMgr;
 
 	HideEdit(final String description, final CyNetworkView netView,
 	         final Collection<? extends CyIdentifiable> elements, final boolean visible,
-	         final CyEventHelper eventHelper, final VisualMappingManager vmMgr) {
+	         final CyEventHelper eventHelper) {
 		super(description);
 
 		this.netView = netView;
 		this.elements = elements;
 		this.visible = visible;
 		this.eventHelper = eventHelper;
-		this.vmMgr = vmMgr;
 		
 		previousStates = new HashMap<View<? extends CyIdentifiable>, Boolean>();
 
@@ -79,13 +76,11 @@ final class HideEdit extends AbstractCyEdit {
 					final CyNode n1 = (CyNode) model;
 					final CyNetwork net = netView.getModel();
 					
-					for (final CyNode n2 : net.getNeighborList(n1, CyEdge.Type.ANY)) {
-						for (final CyEdge e : net.getConnectingEdgeList(n1, n2, CyEdge.Type.ANY)) {
-							final View<CyEdge> ev = netView.getEdgeView(e);
-							
-							if (ev != null)
-								previousStates.put(ev, ev.getVisualProperty(EDGE_VISIBLE));
-						}
+					for (final CyEdge e : net.getAdjacentEdgeList(n1, CyEdge.Type.ANY)) {
+						final View<CyEdge> ev = netView.getEdgeView(e);
+						
+						if (ev != null)
+							previousStates.put(ev, ev.getVisualProperty(EDGE_VISIBLE));
 					}
 				}
 			} else if (model instanceof CyEdge) {
@@ -135,8 +130,6 @@ final class HideEdit extends AbstractCyEdit {
 
 	private void updateNetworkView() {
 		eventHelper.flushPayloadEvents();
-		
-		vmMgr.getVisualStyle(netView).apply(netView);
 		netView.updateView();
 	}
 }

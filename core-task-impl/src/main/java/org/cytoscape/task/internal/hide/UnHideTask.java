@@ -11,7 +11,6 @@ import org.cytoscape.model.CyNode;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.task.AbstractNetworkViewTask;
 import org.cytoscape.view.model.CyNetworkView;
-import org.cytoscape.view.vizmap.VisualMappingManager;
 import org.cytoscape.work.TaskMonitor;
 import org.cytoscape.work.undo.UndoSupport;
 
@@ -82,7 +81,6 @@ public class UnHideTask extends AbstractNetworkViewTask {
 
 		final UndoSupport undoSupport = serviceRegistrar.getService(UndoSupport.class);
 		final CyEventHelper eventHelper = serviceRegistrar.getService(CyEventHelper.class);
-		final VisualMappingManager vmMgr = serviceRegistrar.getService(VisualMappingManager.class);
 
 		tm.setProgress(0.3);
 
@@ -102,8 +100,7 @@ public class UnHideTask extends AbstractNetworkViewTask {
 
 		tm.setProgress(0.7);
 
-		undoSupport.postEdit(new HideEdit(description, view, elements, true, eventHelper, vmMgr));
-		vmMgr.getVisualStyle(view).apply(view);
+		undoSupport.postEdit(new HideEdit(description, view, elements, true, eventHelper));
 		view.updateView();
 		tm.setProgress(1.0);
 	}

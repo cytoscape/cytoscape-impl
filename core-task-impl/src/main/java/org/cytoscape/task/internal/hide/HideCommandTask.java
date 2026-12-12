@@ -38,7 +38,6 @@ import org.cytoscape.task.internal.utils.NodeAndEdgeTunable;
 import org.cytoscape.util.json.CyJSONUtil;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.view.model.CyNetworkViewManager;
-import org.cytoscape.view.vizmap.VisualMappingManager;
 import org.cytoscape.work.AbstractTask;
 import org.cytoscape.work.ContainsTunables;
 import org.cytoscape.work.ObservableTask;
@@ -85,7 +84,6 @@ public class HideCommandTask extends AbstractTask implements ObservableTask {
 		// have to come up with a way to name views...
 		int nodeCount = 0;
 		int edgeCount = 0;
-		final VisualMappingManager vmMgr = serviceRegistrar.getService(VisualMappingManager.class);
 
 		for (CyNetworkView view: views) {
 			if (nodes != null) {
@@ -96,7 +94,6 @@ public class HideCommandTask extends AbstractTask implements ObservableTask {
 				HideUtils.setVisibleEdges(edges, false, view);
 				edgeCount = edges.size();
 			}
-			vmMgr.getVisualStyle(view).apply(view);
 			view.updateView();
 		}
 
