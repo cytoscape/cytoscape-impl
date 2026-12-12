@@ -20,6 +20,8 @@ import org.cytoscape.service.util.CyServiceRegistrar;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import au.com.bytecode.opencsv.CSVReader;
+
 /*
  * #%L
  * Cytoscape Table Import Impl (table-import-impl)
@@ -110,7 +112,29 @@ public class NetworkTableReader extends AbstractGraphReader implements TextTable
 				int lineCount = 0;
 				int skipped = 0;
 
-				while ((line = bufRd.readLine()) != null) {
+				// A comma-separated file can quote a field that contains a comma, so read it as CSV, as the
+				// preview and the table importer do (CYTOSCAPE-13163)
+				if (isCsv()) {
+					var reader = new CSVReader(bufRd);
+					String[] parts;
+
+					while ((parts = reader.readNext()) != null) {
+						parts = trimTrailingEmpty(parts);
+
+						if ((commentChar != null) && (commentChar.trim().length() != 0)
+							&& parts.length > 0 && parts[0].startsWith(commentChar)) {
+							skipped++;
+						} else if (parts.length > 0 && ((startLineNumber + skipped) <= lineCount)) {
+							try {
+								parser.parseEntry(parts);
+							} catch (Exception ex) {
+								logger.warn("Couldn't parse row: " + lineCount, ex);
+							}
+						}
+
+						lineCount++;
+					}
+				} else while ((line = bufRd.readLine()) != null) {
 					/*
 					 * Ignore Empty & Comment lines.
 					 */
@@ -140,6 +164,26 @@ public class NetworkTableReader extends AbstractGraphReader implements TextTable
 				is.close();
 			}
 		}
+	}
+
+	private boolean isCsv() {
+		var delimiters = mapping.getDelimiters();
+
+		return delimiters != null && delimiters.size() == 1
+				&& TextDelimiter.COMMA.getDelimiter().equals(delimiters.get(0));
+	}
+
+	/**
+	 * Drops empty fields from the end of a row, as {@link String#split(String)} does for the other
+	 * delimiters, so a row like "a,," still has no target node. A blank line becomes an empty row.
+	 */
+	static String[] trimTrailingEmpty(String[] parts) {
+		int length = parts.length;
+
+		while (length > 0 && (parts[length - 1] == null || parts[length - 1].isEmpty()))
+			length--;
+
+		return length == parts.length ? parts : Arrays.copyOf(parts, length);
 	}
 
 	@Override
