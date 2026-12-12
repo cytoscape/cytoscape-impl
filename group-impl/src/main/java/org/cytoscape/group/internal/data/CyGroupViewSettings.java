@@ -58,8 +58,10 @@ public class CyGroupViewSettings {
 
 	// We need to use getters and setters so we can update
 	// our settings object
+	// A getter's tunable is named after its setter, so the nested network checkbox is "UseNestedNetwork".
+	// Nested networks and the other visualizations exclude each other (CYTOSCAPE-13137).
 	@Tunable(description="Visualization for group:", 
-	         groups={"Group View Settings"}, gravity=2.0, dependsOn="useNestedNetworks=false")
+	         groups={"Group View Settings"}, gravity=2.0, dependsOn="UseNestedNetwork=false")
 	public ListSingleSelection<GroupViewType> getGVtype() {
 		return groupViewType;
 	}
