@@ -45,6 +45,22 @@ import org.cytoscape.work.TaskMonitor;
  */
 
 public abstract class AbstractGroupTask extends AbstractTask {
+
+	/**
+	 * Names a group: its group node's shared name, and its name in each of the group's networks that shows
+	 * the group node, which would otherwise stay empty (or keep the old name) until the group is
+	 * collapsed (CYTOSCAPE-13072).
+	 */
+	static void nameGroup(CyGroup group, String name) {
+		CyNode groupNode = group.getGroupNode();
+		CyRootNetwork root = group.getRootNetwork();
+		root.getRow(groupNode, CyRootNetwork.SHARED_ATTRS).set(CyRootNetwork.SHARED_NAME, name);
+
+		for (CyNetwork network: group.getNetworkSet()) {
+			if (!network.equals(root) && network.containsNode(groupNode))
+				network.getRow(groupNode).set(CyNetwork.NAME, name);
+		}
+	}
 	
 	protected CyNetwork net;
 	protected final CyServiceRegistrar serviceRegistrar;

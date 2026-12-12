@@ -83,7 +83,7 @@ public class RenameGroupTask extends AbstractGroupTask {
 		}
 		CyRow groupRow = ((CySubNetwork)net).getRootNetwork().getRow(grp.getGroupNode(), CyRootNetwork.SHARED_ATTRS);
 		String oldName = groupRow.get(CyRootNetwork.SHARED_NAME, String.class);
-		groupRow.set(CyRootNetwork.SHARED_NAME, newName);
+		nameGroup(grp, newName);
 
 		tm.showMessage(TaskMonitor.Level.INFO, "Renamed group from "+oldName+" to "+newName);
 	}

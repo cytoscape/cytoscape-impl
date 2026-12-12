@@ -10,6 +10,7 @@ import org.cytoscape.group.internal.CyGroupFactoryImpl;
 import org.cytoscape.group.internal.CyGroupManagerImpl;
 import org.cytoscape.group.internal.LockedVisualPropertiesManager;
 import org.cytoscape.model.CyNetwork;
+import org.cytoscape.model.CyNode;
 import org.cytoscape.model.NetworkTestSupport;
 import org.cytoscape.model.internal.CyRootNetworkManagerImpl;
 import org.cytoscape.model.subnetwork.CyRootNetwork;
@@ -109,5 +110,29 @@ public class AbstractGroupTaskTest {
 	public void testGetGroup() {
 		Assert.assertEquals(group1, task.getGroup("group1"));
 		Assert.assertEquals(group2, task.getGroup("group2"));
+	}
+
+	@Test
+	public void testNameGroupSetsTheNameInNetworksShowingTheGroupNode() {
+		// CYTOSCAPE-13072: a group node shown while the group is expanded (compound nodes) had an empty name
+		CyNode groupNode = network.addNode();
+		CyGroup group = groupFactory.createGroup(network, groupNode, null, null, true);
+
+		AbstractGroupTask.nameGroup(group, "Group 3");
+
+		Assert.assertEquals("Group 3", rootNetwork.getRow(groupNode, CyRootNetwork.SHARED_ATTRS).get(CyRootNetwork.SHARED_NAME, String.class));
+		Assert.assertEquals("Group 3", network.getRow(groupNode).get(CyNetwork.NAME, String.class));
+		Assert.assertEquals(group, task.getGroup("Group 3"));
+
+		// Renaming changes both
+		AbstractGroupTask.nameGroup(group, "Renamed");
+		Assert.assertEquals("Renamed", network.getRow(groupNode).get(CyNetwork.NAME, String.class));
+		Assert.assertEquals(group, task.getGroup("Renamed"));
+	}
+
+	@Test
+	public void testNameGroupWhenTheGroupNodeIsNotShown() {
+		AbstractGroupTask.nameGroup(group1, "Group 4");
+		Assert.assertEquals("Group 4", rootNetwork.getRow(group1.getGroupNode(), CyRootNetwork.SHARED_ATTRS).get(CyRootNetwork.SHARED_NAME, String.class));
 	}
 }

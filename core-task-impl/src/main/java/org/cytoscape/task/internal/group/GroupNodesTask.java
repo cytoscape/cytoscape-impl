@@ -103,10 +103,7 @@ public class GroupNodesTask extends AbstractTask implements ObservableTask {
 		newGroup = factory.createGroup(net, selNodes, null, true);
 		serviceRegistrar.getService(UndoSupport.class).postEdit(new GroupEdit(newGroup, serviceRegistrar));
 
-		// Now some trickery to actually name the group.  Note that we need to change
-		// both the SERIALIZABLE_NAME and SHARED_NAME columns
-		CyRow groupRow = ((CySubNetwork)net).getRootNetwork().getRow(newGroup.getGroupNode(), CyRootNetwork.SHARED_ATTRS);
- 		groupRow.set(CyRootNetwork.SHARED_NAME, groupName);
+		AbstractGroupTask.nameGroup(newGroup, groupName);
 
 		tm.showMessage(TaskMonitor.Level.INFO, "Created group "+groupName+" with "+selNodes.size()+" nodes");
 		// mgr.addGroup(group);
