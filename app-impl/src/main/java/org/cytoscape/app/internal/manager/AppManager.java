@@ -839,6 +839,8 @@ public class AppManager implements FrameworkListener {
 
 		if(app.isBundledApp()) return;
 
+		replaceOtherCopies(app);
+
 		boolean installOnRestart = false;
 
 		if(app instanceof SimpleApp){
@@ -869,6 +871,51 @@ public class AppManager implements FrameworkListener {
 				throw new AppInstallException("Unable to move app file", e);
 			}
 			checkForFileChanges();
+		}
+	}
+
+	/**
+	 * Gets other copies of an app out of the way before it's installed:
+	 * <ul>
+	 * <li>Disabled or uninstalled copies, of any version, are deleted and forgotten, so that the new one
+	 * replaces them instead of leaving two copies registered (CYTOSCAPE-13132).</li>
+	 * <li>An installed copy of the same version has its file deleted, so the new copy takes its file name
+	 * instead of getting a "-2" one, and the installed-apps observer just reloads the app instead of
+	 * failing to read the old file (CYTOSCAPE-12836). Simple apps are left alone: they're replaced on
+	 * restart.</li>
+	 * </ul>
+	 */
+	void replaceOtherCopies(App app) {
+		for (App other : apps) {
+			if (other == app || other.isBundledApp() || !other.getAppName().equalsIgnoreCase(app.getAppName()))
+				continue;
+
+			File file = other.getAppFile();
+
+			if (other.getStatus() == AppStatus.DISABLED || other.getStatus() == AppStatus.UNINSTALLED) {
+				apps.remove(other);
+
+				if (file != null) {
+					userLogger.info("Removing the " + other.getReadableStatus().toLowerCase() + " copy of app '"
+							+ other.getAppName() + "' version " + other.getVersion() + " in file '" + file.getAbsolutePath()
+							+ "', because version " + app.getVersion() + " is being installed.");
+					FileUtils.deleteQuietly(file);
+				}
+			} else if (other.heuristicEquals(app) && !other.isDetached() && !(other instanceof SimpleApp)
+					&& file != null && !file.equals(app.getAppFile()) && isInDirectory(file, getInstalledAppsPath())) {
+				userLogger.info("Replacing the installed copy of app '" + other.getAppName() + "' version "
+						+ other.getVersion() + " in file '" + file.getAbsolutePath() + "'.");
+				FileUtils.deleteQuietly(file);
+			}
+		}
+	}
+
+	private static boolean isInDirectory(File file, String directory) {
+		try {
+			File parent = file.getCanonicalFile().getParentFile();
+			return parent != null && parent.equals(new File(directory).getCanonicalFile());
+		} catch (IOException e) {
+			return false;
 		}
 	}
 
