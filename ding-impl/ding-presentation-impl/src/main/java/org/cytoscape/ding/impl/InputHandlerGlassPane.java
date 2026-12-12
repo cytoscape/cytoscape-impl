@@ -1565,14 +1565,7 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 					var edges = List.<View<CyEdge>>of();
 					
 					if(edgeSelectionEnabled() && edgeCountIsLowEnoughToEnablePicking()) {
-						edges = new ArrayList<>();
-						var netView = re.getViewModelSnapshot();
-						
-						for(var nv1 : nodes) {
-							for(var nv2 : nodes) {
-								edges.addAll(DEdgeDetails.getConnectingEdgeList(netView, nv1, nv2));
-							}
-						}
+						edges = DEdgeDetails.getEdgesBetween(re.getViewModelSnapshot(), nodes);
 					}
 					
 					select(nodes, CyNode.class, true);

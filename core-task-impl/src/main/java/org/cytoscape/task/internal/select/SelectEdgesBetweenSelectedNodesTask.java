@@ -12,6 +12,7 @@ import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.view.model.CyNetworkView;
 import org.cytoscape.work.TaskMonitor;
 import org.cytoscape.work.undo.UndoSupport;
+import org.cytoscape.task.internal.utils.EdgeUtils;
 
 /*
  * #%L
@@ -57,12 +58,7 @@ public class SelectEdgesBetweenSelectedNodesTask extends AbstractSelectTask {
 		tm.setProgress(0.2);
 
     final List<CyNode> selectedNodes = CyTableUtil.getNodesInState(network, "selected", true);
-		final Set<CyEdge> edgeSet = new HashSet<>();
-
-		for (CyNode node1 : selectedNodes) {
-			   for (CyNode node2 : selectedNodes)
-			       edgeSet.addAll(network.getConnectingEdgeList(node1, node2, CyEdge.Type.ANY));
-		}
+		final Set<CyEdge> edgeSet = EdgeUtils.getEdgesBetween(network, selectedNodes);
 		tm.setProgress(0.3);
 		selectUtils.setSelectedEdges(network, edgeSet, true);
 

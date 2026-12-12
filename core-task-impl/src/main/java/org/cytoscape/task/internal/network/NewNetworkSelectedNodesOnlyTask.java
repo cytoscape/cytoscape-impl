@@ -8,6 +8,7 @@ import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTableUtil;
 import org.cytoscape.service.util.CyServiceRegistrar;
+import org.cytoscape.task.internal.utils.EdgeUtils;
 
 /*
  * #%L
@@ -59,13 +60,7 @@ public class NewNetworkSelectedNodesOnlyTask extends AbstractNetworkFromSelectio
 	@Override
 	Set<CyEdge> getEdges(final CyNetwork net) {
 		if (edges == null) {
-			edges = new HashSet<>();
-			var nodes = getNodes(net);
-
-			for (var n1 : nodes) {
-				for (var n2 : nodes)
-					edges.addAll(net.getConnectingEdgeList(n1, n2, CyEdge.Type.ANY));
-			}
+			edges = EdgeUtils.getEdgesBetween(net, getNodes(net));
 		}
 
 		return edges;

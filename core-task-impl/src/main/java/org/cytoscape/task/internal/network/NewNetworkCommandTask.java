@@ -11,6 +11,7 @@ import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.work.Tunable;
+import org.cytoscape.task.internal.utils.EdgeUtils;
 
 /*
  * #%L
@@ -128,12 +129,7 @@ public class NewNetworkCommandTask extends AbstractNetworkFromSelectionTask {
 		}
 
 		if (!excludeEdges) {
-			var nList = nodeList.getValue();
-	
-			for (var n1 : nList) {
-				for (var n2 : nList)
-					edges.addAll(net.getConnectingEdgeList(n1, n2, CyEdge.Type.ANY));
-			}
+			edges.addAll(EdgeUtils.getEdgesBetween(net, nodeList.getValue()));
 		}
 		
 		return edges;

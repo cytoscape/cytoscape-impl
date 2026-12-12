@@ -34,6 +34,8 @@ import java.awt.geom.Point2D;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -460,6 +462,33 @@ public final class DEdgeDetails implements EdgeDetails {
 	
 	public static List<View<CyEdge>> getConnectingEdgeList(CyNetworkViewSnapshot netView, View<CyNode> source, View<CyNode> target) {
 		return getConnectingEdgeList(netView, source.getSUID(), target.getSUID());
+	}
+	
+	/**
+	 * Returns the edges whose source and target are both in the given nodes, self-loops included,
+	 * by visiting each node's adjacent edges once rather than every pair of nodes.
+	 */
+	public static List<View<CyEdge>> getEdgesBetween(CyNetworkViewSnapshot netView, Collection<View<CyNode>> nodes) {
+		var suids = new HashSet<Long>(nodes.size() * 2);
+		
+		for (var node : nodes)
+			suids.add(node.getSUID());
+		
+		var edges = new LinkedHashSet<View<CyEdge>>();
+		
+		for (var node : nodes) {
+			long suid = node.getSUID();
+			
+			for (var edge : netView.getAdjacentEdgeIterable(suid)) {
+				var edgeInfo = netView.getEdgeInfo(edge);
+				long otherNode = suid ^ edgeInfo.getSourceViewSUID() ^ edgeInfo.getTargetViewSUID();
+				
+				if (suids.contains(otherNode))
+					edges.add(edge);
+			}
+		}
+		
+		return new ArrayList<>(edges);
 	}
 	
 	public static List<View<CyEdge>> getConnectingEdgeList(CyNetworkViewSnapshot netView, long sourceSuid, long targetSuid) {

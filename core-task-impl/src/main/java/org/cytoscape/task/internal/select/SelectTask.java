@@ -20,6 +20,7 @@ import org.cytoscape.work.TaskMonitor;
 import org.cytoscape.work.Tunable;
 import org.cytoscape.work.json.JSONResult;
 import org.cytoscape.work.util.ListSingleSelection;
+import org.cytoscape.task.internal.utils.EdgeUtils;
 
 /*
  * #%L
@@ -172,10 +173,7 @@ public class SelectTask extends AbstractSelectTask implements ObservableTask {
 		}
 
 		if (edgesBetweenSelectedNodes) {
-			for (CyNode node1 : nodes) {
-				   for (CyNode node2 : nodes)
-				       edges.addAll(network.getConnectingEdgeList(node1, node2, CyEdge.Type.ANY));
-			}
+			edges.addAll(EdgeUtils.getEdgesBetween(network, nodes));
 			edgeCount = edges.size();
 		}
 
