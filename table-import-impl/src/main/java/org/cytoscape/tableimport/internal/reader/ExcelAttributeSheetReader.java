@@ -78,7 +78,8 @@ public class ExcelAttributeSheetReader implements TextTableReader {
 		this.formatter = new DataFormatter();
 	}
 	
-	private String formatCell(Cell cell, AttributeDataType cellDT) {
+	// Package-private for tests
+	String formatCell(Cell cell, AttributeDataType cellDT) {
 		if (cell == null) {
 			return "";
 		}
@@ -106,8 +107,9 @@ public class ExcelAttributeSheetReader implements TextTableReader {
 			if (cellDT == AttributeDataType.TYPE_FLOATING) {
 				return String.valueOf(val.doubleValue());
 			}
-      return formatter.formatCellValue(cell);
-			// return val.toPlainString();
+			// As Excel shows it (CYTOSCAPE-12985): 2017, not 2017.0. The evaluator gives a formula's
+			// value rather than the formula itself.
+			return formatter.formatCellValue(cell, evaluator);
 
 		case STRING:
 			return cell.getRichStringCellValue().getString();

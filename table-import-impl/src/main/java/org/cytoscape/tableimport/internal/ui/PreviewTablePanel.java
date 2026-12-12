@@ -701,7 +701,8 @@ public class PreviewTablePanel extends JPanel {
 			if (cellClass == Double.class) {
 				return String.valueOf(val.doubleValue());
 			}
-			return val.toPlainString();
+			// As Excel shows it, the way the import reads it (CYTOSCAPE-12985): 2017, not 2017.0
+			return formatter.formatCellValue(cell, evaluator);
 
 		case STRING:
 			return cell.getRichStringCellValue().getString();
