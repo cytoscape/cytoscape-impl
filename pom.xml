@@ -35,6 +35,7 @@
 		<module>io-impl</module>
 		<module>jobs-impl</module>
 		<module>layout-cytoscape-impl</module>
+		<module>layout-elk-impl</module>
 		<module>layout-impl</module>
 		<module>layout-jgraph-impl</module>
 		<module>layout-prefuse-impl</module>
