@@ -66,6 +66,9 @@
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
+						<!-- JAXBContext.newInstance() loads the JAXB implementation through this bundle's class loader,
+						     but nothing references it directly, so bnd doesn't import it. -->
+						<Import-Package>org.glassfish.jaxb.runtime.v2;version="[4.0,5)",*</Import-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 					</instructions>
 				</configuration>
