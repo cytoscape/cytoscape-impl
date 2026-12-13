@@ -98,6 +98,7 @@ public class WebServiceImportDialog<T> extends JDialog {
 	private final CyServiceRegistrar serviceRegistrar;
 	
 	boolean readyToShow;
+	private boolean packed;
 	
 	public WebServiceImportDialog(final Class<T> type, final String title, final CyServiceRegistrar serviceRegistrar) {
 		super(serviceRegistrar.getService(CySwingApplication.class).getJFrame(), false);
@@ -174,7 +175,8 @@ public class WebServiceImportDialog<T> extends JDialog {
 		// If we have no data sources, show the install panel
 		getContentPane().setLayout(new BorderLayout());
 		this.getContentPane().add(queryPanel, BorderLayout.CENTER);
-		this.pack();
+		// Don't pack() here: packing creates the native window, which is expensive and this dialog is created
+		// during startup but only shown on demand. It's packed in prepareForDisplay() or setVisible() instead.
 
 		// Initialize GUI panel.
 		datasourceComboBoxActionPerformed(null);
@@ -330,6 +332,27 @@ public class WebServiceImportDialog<T> extends JDialog {
 		// proper initial bounds of the dialog when it's first displayed.
 		readyToShow = true;
 		datasourceComboBoxActionPerformed(null);
+		packIfNeeded();
+	}
+	
+	@Override
+	public void setVisible(boolean b) {
+		// Apps may get this dialog through WebServiceGUI.getWindow() and show it without calling prepareForDisplay()
+		if (b)
+			packIfNeeded();
+		
+		super.setVisible(b);
+	}
+	
+	private void packIfNeeded() {
+		if (!packed)
+			pack();
+	}
+	
+	@Override
+	public void pack() {
+		super.pack();
+		packed = true;
 	}
 	
 	private void searchButtonActionPerformed() {

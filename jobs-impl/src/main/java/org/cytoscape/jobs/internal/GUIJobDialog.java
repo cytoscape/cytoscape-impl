@@ -73,6 +73,7 @@ public class GUIJobDialog extends JDialog {
 	final GUICyJobMonitor jobMonitor;
 	JobTableModel jobTableModel;
 	final JDialog jobDialog;
+	private boolean packed;
 
 	public GUIJobDialog(CyServiceRegistrar registrar, 
 	                    CySwingApplication swingApp,
@@ -90,11 +91,22 @@ public class GUIJobDialog extends JDialog {
 			jobList.add(job);
 		}
 		initUI();
-		pack();
-		// setLocationRelativeTo(swingApp.getJFrame());
-		setLocationRelativeTo(null);
+		// pack() and position the dialog when it's first shown, not here: it's created at startup, and packing
+		// creates the native window, which is expensive.
 		setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 		jobDialog = this;
+	}
+	
+	@Override
+	public void setVisible(boolean b) {
+		if (b && !packed) {
+			pack();
+			// setLocationRelativeTo(swingApp.getJFrame());
+			setLocationRelativeTo(null);
+			packed = true;
+		}
+		
+		super.setVisible(b);
 	}
 
 	public void initUI() {
@@ -155,6 +167,7 @@ public class GUIJobDialog extends JDialog {
 	class JobTableModel extends AbstractTableModel {
 		static final long serialVersionUID = 1002L;
 		final JDialog jobDialog;
+	private boolean packed;
 		public JobTableModel(JDialog dialog) {
 			this.jobDialog = dialog; 
 		}
