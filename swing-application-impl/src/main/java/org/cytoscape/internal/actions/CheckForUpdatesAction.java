@@ -10,7 +10,6 @@ import org.cytoscape.property.CyProperty;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.internal.task.GetLatestVersionTask;
 import org.cytoscape.work.*;
-import org.cytoscape.work.swing.DialogTaskManager;
 
 import javax.swing.*;
 import java.awt.*;
@@ -70,52 +69,65 @@ public class CheckForUpdatesAction extends AbstractCyAction implements CyStartLi
 
     @Override
     public void handleEvent(CyStartEvent cyStartEvent) {
-        final GetLatestVersionTask task = new GetLatestVersionTask(serviceRegistrar, thisVersion);
-        runTask(task, new TaskObserver() {
-            @Override
-            public void taskFinished(ObservableTask task) {
-            }
-
-            @Override
-            public void allFinished(FinishStatus finishStatus) {
-                if (finishStatus.getType() == FinishStatus.Type.SUCCEEDED) {
-                    // Always check the version when stating Cytoscape, in order to log statistics
-                    latestVersion = task.getLatestVersion();
-
-                    // Displays the dialog after startup based on whether the specified property has been set.
-                    boolean hide = false;
-                    final Properties props = getCyProperties();
-
-                    // Hide if this version up to date or the current version is a pre-release (snapshot, beta, etc).
-                    // We don't want to bother the user unless there is a new version to download!
-                    if (latestVersion == null || latestVersion.isEmpty() || thisVersion.equals(latestVersion)
-                            || isPreRelease(thisVersion))
-                        hide = true;
-
-                    if (!hide) {
-                        final String hideVersion = props.getProperty(HIDE_UPDATES_PROP, "").trim();
-                        // If set to "true", always hide, no matter the new version
-                        hide = hideVersion.equalsIgnoreCase("true") || hideVersion.equals(latestVersion);
-                    }
-
-                    if (!hide) {
-                        final String tempHideString = props.getProperty(TEMP_HIDE_PROP);
-                        hide = parseBoolean(tempHideString);
-                    }
-
-                    // Remove this property regardless!
-                    props.remove(TEMP_HIDE_PROP);
-
-                    if (!hide)
-                        SwingUtilities.invokeLater(() -> showDialog(true));
-                }
-            }
-        });
+        // Run the check on a background daemon thread rather than through the DialogTaskManager:
+        // the DialogTaskManager pops up a modal task dialog after 1 second, which blocks the whole UI
+        // if the news server is slow or unresponsive (CYTOSCAPE-13095).
+        final Thread thread = new Thread(this::checkLatestVersion, "Cytoscape-CheckForUpdates");
+        thread.setDaemon(true);
+        thread.start();
     }
 
-    private void runTask(Task task, TaskObserver observer) {
-        TaskIterator iterator = new TaskIterator(task);
-        serviceRegistrar.getService(DialogTaskManager.class).execute(iterator, observer);
+    private void checkLatestVersion() {
+        final GetLatestVersionTask task = new GetLatestVersionTask(serviceRegistrar, thisVersion);
+
+        try {
+            task.run(new SilentTaskMonitor());
+        } catch (Exception e) {
+            // GetLatestVersionTask already handles (and logs) its own errors; this is non-critical anyway
+            return;
+        }
+
+        SwingUtilities.invokeLater(() -> handleLatestVersion(task.getLatestVersion()));
+    }
+
+    private void handleLatestVersion(String version) {
+        // Always check the version when stating Cytoscape, in order to log statistics
+        latestVersion = version;
+
+        // Displays the dialog after startup based on whether the specified property has been set.
+        boolean hide = false;
+        final Properties props = getCyProperties();
+
+        // Hide if this version up to date or the current version is a pre-release (snapshot, beta, etc).
+        // We don't want to bother the user unless there is a new version to download!
+        if (latestVersion == null || latestVersion.isEmpty() || thisVersion.equals(latestVersion)
+                || isPreRelease(thisVersion))
+            hide = true;
+
+        if (!hide) {
+            final String hideVersion = props.getProperty(HIDE_UPDATES_PROP, "").trim();
+            // If set to "true", always hide, no matter the new version
+            hide = hideVersion.equalsIgnoreCase("true") || hideVersion.equals(latestVersion);
+        }
+
+        if (!hide) {
+            final String tempHideString = props.getProperty(TEMP_HIDE_PROP);
+            hide = parseBoolean(tempHideString);
+        }
+
+        // Remove this property regardless!
+        props.remove(TEMP_HIDE_PROP);
+
+        if (!hide)
+            showDialog(true);
+    }
+
+    /** TaskMonitor that discards everything; the task logs its own warnings/errors. */
+    private static class SilentTaskMonitor implements TaskMonitor {
+        @Override public void setTitle(String title) { }
+        @Override public void setProgress(double progress) { }
+        @Override public void setStatusMessage(String statusMessage) { }
+        @Override public void showMessage(Level level, String message) { }
     }
 
     private static boolean isPreRelease(final String version) {

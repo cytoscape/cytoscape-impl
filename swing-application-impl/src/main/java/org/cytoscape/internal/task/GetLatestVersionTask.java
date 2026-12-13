@@ -30,6 +30,7 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
+import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
 /*
@@ -60,6 +61,11 @@ public class GetLatestVersionTask extends AbstractTask {
     // TODO: change the URL to new AWS instance for logging
     private static final String NEWS_URL = "http://chianti.ucsd.edu/cytoscape-news/news.html";
     // private static final String NEWS_URL = "https://www.cgl.ucsf.edu/home/scooter/version.json";
+
+    /** Connect/read timeout for the news request (ms). Keep this short: see CYTOSCAPE-13095. */
+    private static final int TIMEOUT_MS = 5000;
+    /** We only need the meta tags in the head, so never read more than this. */
+    private static final int MAX_BODY_SIZE = 64 * 1024;
 
     private String latestVersion = null;
     private final CyServiceRegistrar registrar;
@@ -124,7 +130,11 @@ public class GetLatestVersionTask extends AbstractTask {
           }
  */
 
-          Document doc = Jsoup.connect(NEWS_URL).userAgent(user_agent).get();
+          Document doc = Jsoup.connect(NEWS_URL)
+              .userAgent(user_agent)
+              .timeout(TIMEOUT_MS)
+              .maxBodySize(MAX_BODY_SIZE)
+              .get();
           Elements metaTags = doc.getElementsByTag("meta");
 
           for (Element tag : metaTags) {
@@ -133,11 +143,13 @@ public class GetLatestVersionTask extends AbstractTask {
               break;
             }
           }
-          System.out.println("UserAgent = "+user_agent);
-          System.out.println("latestVersion = "+latestVersion);
+          Logger.getLogger(getClass()).debug("UserAgent = " + user_agent + ", latestVersion = " + latestVersion);
         } catch (UnknownHostException e) {
             Logger.getLogger(CyUserLog.NAME).warn("Cannot find host (please check your Internet connection).", e);
             tm.showMessage(Level.WARN, "Cannot find host (please check your Internet connection): " + e.getMessage());
+        } catch (SocketTimeoutException e) {
+            Logger.getLogger(CyUserLog.NAME).warn("Timed out checking for the latest Cytoscape version.");
+            tm.showMessage(Level.WARN, "Timed out checking for the latest Cytoscape version.");
         } catch (Exception e) {
             Logger.getLogger(CyUserLog.NAME).error("Unexpected error when getting latest Cytoscape version.", e);
             tm.showMessage(Level.ERROR, "Unexpected error: " + e.getMessage());
