@@ -362,22 +362,13 @@ public class BioLayoutKKAlgorithmTask extends BioLayoutAlgorithmTask {
 		// Calculate our edge weights
 		partition.calculateEdgeWeights();
 
-		// Compute our distances
-		if (cancelled)
-			return;
-
-		taskMonitor.setProgress(0.02);
-		taskMonitor.setStatusMessage("Calculating node distances");
-
-		int[][] nodeDistances = calculateNodeDistances();
-
 		if (cancelled)
 			return;
 
 		taskMonitor.setProgress(0.04);
 		taskMonitor.setStatusMessage("Calculating spring constants");
 
-		calculateSpringData(nodeDistances);
+		calculateSpringData();
 
 		final double percentCompletedBeforePasses = 5.0d;
 		final double percentCompletedAfterPass1 = 60.0d;
@@ -486,88 +477,13 @@ public class BioLayoutKKAlgorithmTask extends BioLayoutAlgorithmTask {
 		}
 	}
 
-	private int[][] calculateNodeDistances() {
-		int[][] distances = new int[m_nodeCount][];
-		LinkedList<Integer> queue = new LinkedList<Integer>();
-		boolean[] completedNodes = new boolean[m_nodeCount];
-		int toNode;
-		int fromNode;
-		int neighbor;
-		int toNodeDistance;
-		int neighborDistance;
-
-		for (LayoutNode v: partition.getNodeList()) {
-			fromNode = v.getIndex();
-
-			if (distances[fromNode] == null)
-				distances[fromNode] = new int[m_nodeCount];
-
-			Arrays.fill(distances[fromNode], Integer.MAX_VALUE);
-			distances[fromNode][fromNode] = 0;
-			Arrays.fill(completedNodes, false);
-			queue.add(Integer.valueOf(fromNode));
-
-			while (!(queue.isEmpty())) {
-				int index = ((Integer) queue.removeFirst()).intValue();
-
-				if (completedNodes[index])
-					continue;
-
-				completedNodes[index] = true;
-				toNode = index;
-				toNodeDistance = distances[fromNode][index];
-
-				if (index < fromNode) {
-					// Oh boy.  We've already got every distance from/to this node.
-					int distanceThroughToNode;
-
-					for (int i = 0; i < m_nodeCount; i++) {
-						if (distances[index][i] == Integer.MAX_VALUE)
-							continue;
-
-						distanceThroughToNode = toNodeDistance + distances[index][i];
-
-						if (distanceThroughToNode <= distances[fromNode][i]) {
-							// Any immediate neighbor of a node that's already been
-							// calculated for that does not already have a shorter path
-							// calculated from fromNode never will, and is thus complete.
-							if (distances[index][i] == 1)
-								completedNodes[i] = true;
-
-							distances[fromNode][i] = distanceThroughToNode;
-						}
-					}
-
-					// End for every node, update the distance using the distance
-					// from toNode.  So now we don't need to put any neighbors on the
-					// queue or anything, since they've already been taken care of by
-					// the previous calculation.
-					continue;
-				} // End if toNode has already had all of its distances calculated.
-
-				List<LayoutNode> neighborList = v.getNeighbors();
-				for (LayoutNode neighbor_v: neighborList) {
-					neighbor = neighbor_v.getIndex();
-
-					// We've already done everything we can here.
-					if (completedNodes[neighbor])
-						continue;
-
-					neighborDistance = distances[fromNode][neighbor];
-
-					if ((toNodeDistance != Integer.MAX_VALUE)
-					    && (neighborDistance > (toNodeDistance + 1))) {
-						distances[fromNode][neighbor] = toNodeDistance + 1;
-						queue.addLast(Integer.valueOf(neighbor));
-					}
-				}
-			}
-		}
-
-		return distances;
-	}
-
-	private void calculateSpringData(int[][] nodeDistances) {
+	/**
+	 * Sets the spring rest length and strength for every pair of nodes: the disconnected
+	 * defaults, and for the endpoints of each edge, values from their distance (1, or 0 for
+	 * a self-loop). Only pairs joined by an edge use a distance, so no all-pairs
+	 * shortest-path matrix is needed.
+	 */
+	private void calculateSpringData() {
 		// Set all springs to the default
 		for (int node_i = 0; node_i < m_nodeCount; node_i++) {
 			Arrays.fill(m_nodeDistanceSpringRestLengths[node_i],
@@ -582,18 +498,17 @@ public class BioLayoutKKAlgorithmTask extends BioLayoutAlgorithmTask {
 			int node_j = edge.getTarget().getIndex();
 			double weight = context.unweighted ? edgeWeighter.defaultEdgeWeight : edge.getWeight();
 			
-			// System.out.println(edge);
-			if (nodeDistances[node_i][node_j] != Integer.MAX_VALUE) {
-				// Compute spring rest lengths.
-				m_nodeDistanceSpringRestLengths[node_i][node_j] = (m_nodeDistanceRestLengthConstant * nodeDistances[node_i][node_j]) / (weight);
-				m_nodeDistanceSpringRestLengths[node_j][node_i] = m_nodeDistanceSpringRestLengths[node_i][node_j];
-				// System.out.println("Setting spring ("+node_i+","+node_j+") ["+weight+"] length to "+m_nodeDistanceSpringRestLengths[node_j][node_i]);
-				// Compute spring strengths.
-				m_nodeDistanceSpringStrengths[node_i][node_j] = m_nodeDistanceStrengthConstant / (nodeDistances[node_i][node_j] * nodeDistances[node_i][node_j]);
-				m_nodeDistanceSpringStrengths[node_j][node_i] = m_nodeDistanceSpringStrengths[node_i][node_j];
+			int distance = node_i == node_j ? 0 : 1;
 
-				// System.out.println("Setting spring ("+node_i+","+node_j+") strength to "+m_nodeDistanceSpringStrengths[node_j][node_i]);
-			}
+			// Compute spring rest lengths.
+			m_nodeDistanceSpringRestLengths[node_i][node_j] = (m_nodeDistanceRestLengthConstant * distance) / (weight);
+			m_nodeDistanceSpringRestLengths[node_j][node_i] = m_nodeDistanceSpringRestLengths[node_i][node_j];
+			// System.out.println("Setting spring ("+node_i+","+node_j+") ["+weight+"] length to "+m_nodeDistanceSpringRestLengths[node_j][node_i]);
+			// Compute spring strengths.
+			m_nodeDistanceSpringStrengths[node_i][node_j] = m_nodeDistanceStrengthConstant / (distance * distance);
+			m_nodeDistanceSpringStrengths[node_j][node_i] = m_nodeDistanceSpringStrengths[node_i][node_j];
+
+			// System.out.println("Setting spring ("+node_i+","+node_j+") strength to "+m_nodeDistanceSpringStrengths[node_j][node_i]);
 		}
 	}
 
