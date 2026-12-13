@@ -326,26 +326,22 @@ public class HierarchicalLayoutAlgorithmTask extends AbstractLayoutTask {
 
 		edges = new LinkedList<>();
 
+		// For each component, its renumbered node index -> node index (k), keeping the first k,
+		// instead of scanning every node for the endpoints of every edge
+		var nodeOf = new HashMap<Long, Integer>(cI.length * 2);
+		
+		for (int k = cI.length - 1; k >= 0; k--)
+			nodeOf.put(((long) cI[k] << 32) | (renumber[k] & 0xffffffffL), k);
+		
 		for (int i = 0; i < reduced.length; i++) {
+			if (cancelled)
+				return;
+			
 			edge = reduced[i].GetEdges();
 
-			for (int j = 0; j < edge.length; j++) { // uzasna budzevina!!!!!! // FIXME: what does this mean?
-				int from = -1;
-				int to = -1;
-
-				for (int k = 0; k < cI.length; k++) {
-					if (cancelled)
-						return;
-					
-					if ((cI[k] == i) && (renumber[k] == edge[j].getFrom()))
-						from = k;
-
-					if ((cI[k] == i) && (renumber[k] == edge[j].getTo()))
-						to = k;
-
-					if ((from != -1) && (to != -1))
-						break;
-				}
+			for (int j = 0; j < edge.length; j++) {
+				int from = nodeOf.getOrDefault(((long) i << 32) | (edge[j].getFrom() & 0xffffffffL), -1);
+				int to = nodeOf.getOrDefault(((long) i << 32) | (edge[j].getTo() & 0xffffffffL), -1);
 
 				edges.add(new Edge(from, to)); //edges.add(new Edge(to, from));
 			}
@@ -644,97 +640,48 @@ public class HierarchicalLayoutAlgorithmTask extends AbstractLayoutTask {
 
 	/**
 	 * Sum length of edges between 2 consecutive layers. This is used for getting as compact
-	 * layout as possible, we want to minimize this sum by horizontal coordinate assignment
+	 * layout as possible, we want to minimize this sum by horizontal coordinate assignment.
+	 * <p>
+	 * The sum is taken over the nodes in the layer from layerStart to layerEnd, which contains x.
+	 * If trialXPos is not null, it holds trial x positions for those nodes, used instead of
+	 * nodes[i].xPos. pos maps a graph index to its index in the nodes array.
 	 */
 	private double edgeLength2Layers(
 			HierarchyFlowLayoutOrderNode[] nodes,
+			int[] pos,
+			int[] trialXPos,
+			int layerStart,
+			int layerEnd,
 			LinkedList<Integer>[] edgesFrom,
 			LinkedList<Integer>[] edgesTo,
 			int x,
-			int direct,
-			int startInd,
-			int endInd
+			int direct
 	) {
 		double layerMin = 0;
+		var edges = direct == -1 ? edgesTo : edgesFrom;
 
-		HashMap<Integer, HierarchyFlowLayoutOrderNode> nodesBak2HFLON = new HashMap<>();
+		// From x to the right, then from x - 1 to the left (the order of the sum is kept as it was)
+		for (int k = 0; k <= layerEnd - layerStart; k++) {
+			if (cancelled)
+				return layerMin;
+			
+			int i = (x + k <= layerEnd) ? x + k : x - 1 - (k - (layerEnd - x + 1));
+			double curPos = xPosOf(nodes, trialXPos, layerStart, layerEnd, i);
 
-		for (int i = startInd; i <= endInd; i++)
-			nodesBak2HFLON.put(Integer.valueOf(nodes[i].graphIndex), nodes[i]);
-
-		if (direct == -1) {
-			int xHlp = x;
-
-			while ((xHlp < nodes.length) && (nodes[xHlp].layer == nodes[x].layer)) {
-				if (cancelled)
-					return layerMin;
-				
-				var iterToHlp = edgesTo[nodes[xHlp].graphIndex].iterator();
-				double curPos = nodes[xHlp].xPos;
-
-				while (iterToHlp.hasNext()) {
-					Integer neigh = (Integer) iterToHlp.next();
-					layerMin += (Math.abs(nodesBak2HFLON.get(neigh).xPos - curPos) / ((double) context.nodeHorizontalSpacing));
-
-					// mozda ako je ivica izmedju 2 dummy cvora da duplira daljinu // FIXME: translate to english
-				}
-
-				xHlp++;
-			}
-
-			xHlp = x - 1;
-
-			while ((xHlp >= 0) && (nodes[xHlp].layer == nodes[x].layer)) {
-				if (cancelled)
-					return layerMin;
-				
-				var iterToHlp = edgesTo[nodes[xHlp].graphIndex].iterator();
-				double curPos = nodes[xHlp].xPos;
-
-				while (iterToHlp.hasNext()) {
-					Integer neigh = (Integer) iterToHlp.next();
-					layerMin += (Math.abs(nodesBak2HFLON.get(neigh).xPos - curPos) / ((double) context.nodeHorizontalSpacing));
-				}
-
-				xHlp--;
-			}
-		} else {
-			int xHlp = x;
-
-			while ((xHlp < nodes.length) && (nodes[xHlp].layer == nodes[x].layer)) {
-				if (cancelled)
-					return layerMin;
-				
-				var iterFromHlp = edgesFrom[nodes[xHlp].graphIndex].iterator();
-				double curPos = nodes[xHlp].xPos;
-
-				while (iterFromHlp.hasNext()) {
-					Integer neigh = (Integer) iterFromHlp.next();
-					layerMin += (Math.abs(nodesBak2HFLON.get(neigh).xPos - curPos) / ((double) context.nodeHorizontalSpacing));
-				}
-
-				xHlp++;
-			}
-
-			xHlp = x - 1;
-
-			while ((xHlp >= 0) && (nodes[xHlp].layer == nodes[x].layer)) {
-				if (cancelled)
-					return layerMin;
-				
-				var iterFromHlp = edgesFrom[nodes[xHlp].graphIndex].iterator();
-				double curPos = nodes[xHlp].xPos;
-
-				while (iterFromHlp.hasNext()) {
-					Integer neigh = (Integer) iterFromHlp.next();
-					layerMin += (Math.abs(nodesBak2HFLON.get(neigh).xPos - curPos) / ((double) context.nodeHorizontalSpacing));
-				}
-
-				xHlp--;
+			for (Integer neigh : edges[nodes[i].graphIndex]) {
+				double neighPos = xPosOf(nodes, trialXPos, layerStart, layerEnd, pos[neigh]);
+				layerMin += (Math.abs(neighPos - curPos) / ((double) context.nodeHorizontalSpacing));
 			}
 		}
 		
 		return layerMin;
+	}
+
+	private static int xPosOf(HierarchyFlowLayoutOrderNode[] nodes, int[] trialXPos, int layerStart, int layerEnd, int i) {
+		if (trialXPos != null && i >= layerStart && i <= layerEnd)
+			return trialXPos[i - layerStart];
+		
+		return nodes[i].xPos;
 	}
 
 	/**
@@ -784,6 +731,17 @@ public class HierarchicalLayoutAlgorithmTask extends AbstractLayoutTask {
 
 		Arrays.sort(lon);
 
+		// Graph index -> index in the nodes array, for the nodes of this component
+		int maxGraphIndex = 0;
+		
+		for (int i = startInd; i <= endInd; i++)
+			maxGraphIndex = Math.max(maxGraphIndex, nodes[i].graphIndex);
+		
+		int[] pos = new int[maxGraphIndex + 1];
+		
+		for (int i = startInd; i <= endInd; i++)
+			pos[nodes[i].graphIndex] = i;
+
 		int cur = 0; //, curLayer = nodes[x].layer;
 		int x = lon[0].GetIndex(); //, curLayer = nodes[x].layer;
 		int direct = 1; //, curLayer = nodes[x].layer;
@@ -796,8 +754,18 @@ public class HierarchicalLayoutAlgorithmTask extends AbstractLayoutTask {
 			if (cancelled)
 				return maxX;
 			
+			// The nodes of x's layer, which are next to each other in the nodes array
+			int layerStart = x;
+			int layerEnd = x;
+			
+			while (layerStart > startInd && nodes[layerStart - 1].layer == nodes[x].layer)
+				layerStart--;
+			
+			while (layerEnd < endInd && nodes[layerEnd + 1].layer == nodes[x].layer)
+				layerEnd++;
+			
 			if (newLayer) {
-				layerMin = edgeLength2Layers(nodes, edgesFrom, edgesTo, x, direct, startInd, endInd);
+				layerMin = edgeLength2Layers(nodes, pos, null, layerStart, layerEnd, edgesFrom, edgesTo, x, direct);
 				newLayer = false;
 			}
 
@@ -869,84 +837,60 @@ public class HierarchicalLayoutAlgorithmTask extends AbstractLayoutTask {
 				int oldXPos = nodes[x].xPos;
 				nodes[x].xPos = idealPosX;
 
-				HierarchyFlowLayoutOrderNode[] nodesBak = new HierarchyFlowLayoutOrderNode[nodes.length];
-
-				for (int i = 0; i < nodes.length; i++)
-					nodesBak[i] = new HierarchyFlowLayoutOrderNode(nodes[i]);
-
-				if ((idealPosX > oldXPos) && (x < endInd) && (nodes[x + 1].layer == nodes[x].layer)) {
-					boolean q = false;
-
-					for (int i = x + 1; (i <= endInd) && !q; i++) {
-						//	System.out.print(nodesBak[i].xPos + " " + nodesBak[i+1].xPos + " " + x + " " + i + " ");
-						if ((nodesBak[i].layer == nodesBak[x].layer)
-						    && (nodesBak[i].xPos < (nodesBak[i - 1].xPos + context.nodeHorizontalSpacing))) {
-							nodesBak[i].xPos = nodesBak[i - 1].xPos + context.nodeHorizontalSpacing;
-
-							/*if (((LayerOrderNode)ind2Lon.get(Integer.valueOf(x))).GetPriority() < ((LayerOrderNode)ind2Lon.get(Integer.valueOf(i))).GetPriority())
-							    q = true;*/
-						} else
-
+				if ((idealPosX > oldXPos) && (x < layerEnd)) {
+					// Try pushing the nodes to the right of x along, and keep it if the edges get shorter
+					int[] trial = new int[layerEnd - layerStart + 1];
+					
+					for (int i = layerStart; i <= layerEnd; i++)
+						trial[i - layerStart] = nodes[i].xPos;
+					
+					for (int i = x + 1; i <= layerEnd; i++) {
+						int prev = trial[i - 1 - layerStart];
+						
+						if (trial[i - layerStart] < (prev + context.nodeHorizontalSpacing))
+							trial[i - layerStart] = prev + context.nodeHorizontalSpacing;
+						else
 							break;
 					}
 
 					if (cancelled)
 						return maxX;
 					
-					double w = edgeLength2Layers(nodesBak, edgesFrom, edgesTo, x, direct, startInd, endInd);
+					double w = edgeLength2Layers(nodes, pos, trial, layerStart, layerEnd, edgesFrom, edgesTo, x, direct);
 
-					if (!q && (w <= layerMin)) {
+					if (w <= layerMin) {
 						layerMin = w;
 
-						for (int i = x + 1; i <= endInd; i++)
-							if ((nodes[i].layer == nodes[x].layer)
-							    && (nodes[i].xPos < (nodes[i - 1].xPos + context.nodeHorizontalSpacing))) {
-								nodes[i].xPos = nodes[i - 1].xPos + context.nodeHorizontalSpacing;
-							} else {
-								break;
-							}
+						for (int i = x + 1; i <= layerEnd; i++)
+							nodes[i].xPos = trial[i - layerStart];
 					} else {
-						if (nodes[x + 1].layer == nodes[x].layer)
-							nodes[x].xPos = nodes[x + 1].xPos - context.nodeHorizontalSpacing;
-						else
-							nodes[x].xPos = oldXPos;
+						nodes[x].xPos = nodes[x + 1].xPos - context.nodeHorizontalSpacing;
 					}
-				} else if ((idealPosX < oldXPos) && (x > 0)
-				           && (nodes[x - 1].layer == nodes[x].layer)) {
-					boolean q = false;
-
-					for (int i = x - 1; (i >= 0) && !q; i--) {
-						//System.out.print(nodesBak[i].xPos + " " + nodesBak[i+1].xPos + " " + x + " " + i + " ");
-						if ((nodesBak[i].layer == nodesBak[x].layer)
-						    && (nodesBak[i].xPos > (nodesBak[i + 1].xPos - context.nodeHorizontalSpacing))) {
-							nodesBak[i].xPos = nodesBak[i + 1].xPos - context.nodeHorizontalSpacing;
-
-							/*if (((LayerOrderNode)ind2Lon.get(Integer.valueOf(x))).GetPriority() < ((LayerOrderNode)ind2Lon.get(Integer.valueOf(i))).GetPriority())
-							{
-							    q = true;
-							}*/
-						} else
-
+				} else if ((idealPosX < oldXPos) && (x > layerStart)) {
+					// Try pushing the nodes to the left of x along
+					int[] trial = new int[layerEnd - layerStart + 1];
+					
+					for (int i = layerStart; i <= layerEnd; i++)
+						trial[i - layerStart] = nodes[i].xPos;
+					
+					for (int i = x - 1; i >= layerStart; i--) {
+						int next = trial[i + 1 - layerStart];
+						
+						if (trial[i - layerStart] > (next - context.nodeHorizontalSpacing))
+							trial[i - layerStart] = next - context.nodeHorizontalSpacing;
+						else
 							break;
 					}
 
-					double w = edgeLength2Layers(nodesBak, edgesFrom, edgesTo, x, direct, startInd, endInd);
+					double w = edgeLength2Layers(nodes, pos, trial, layerStart, layerEnd, edgesFrom, edgesTo, x, direct);
 
-					if (!q && (w <= layerMin)) {
+					if (w <= layerMin) {
 						layerMin = w;
 
-						for (int i = x - 1; i >= 0; i--)
-							if ((nodes[i].layer == nodes[x].layer)
-							    && (nodes[i].xPos > (nodes[i + 1].xPos - context.nodeHorizontalSpacing))) {
-								nodes[i].xPos = nodes[i + 1].xPos - context.nodeHorizontalSpacing;
-							} else {
-								break;
-							}
+						for (int i = x - 1; i >= layerStart; i--)
+							nodes[i].xPos = trial[i - layerStart];
 					} else {
-						if (nodes[x - 1].layer == nodes[x].layer)
-							nodes[x].xPos = nodes[x - 1].xPos + context.nodeHorizontalSpacing;
-						else
-							nodes[x].xPos = oldXPos;
+						nodes[x].xPos = nodes[x - 1].xPos + context.nodeHorizontalSpacing;
 					}
 				}
 			}
