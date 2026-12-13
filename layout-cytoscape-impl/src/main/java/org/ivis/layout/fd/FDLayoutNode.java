@@ -47,6 +47,13 @@ public abstract class FDLayoutNode extends LNode
 	 * Geometric neighbors of this node 
 	 */
 	public Object[] surrounding;
+
+	/*
+	 * Marks used by FDLayout's grid repulsion instead of hash sets: the repulsion pass in which
+	 * this node was processed, and the last search that added it to a node's surrounding.
+	 */
+	int processedMark = -1;
+	int surroundingMark = -1;
 	
 // -----------------------------------------------------------------------------
 // Section: Constructors and initialization

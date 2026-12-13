@@ -94,6 +94,10 @@ public abstract class FDLayout extends Layout
 	 */
 	protected int maxIterations = 2500;
 
+	// Counters for the node marks used by the grid repulsion
+	private int repulsionPass = 0;
+	private int surroundingSearch = 0;
+
 	/**
 	 * Total number of iterations currently performed
 	 */
@@ -275,7 +279,6 @@ public abstract class FDLayout extends Layout
 		int i, j;
 		FDLayoutNode nodeA, nodeB;
 		Object[] lNodes = this.getAllNodes();
-		HashSet<FDLayoutNode> processedNodeSet;
 		
 		if (this.useFRGridVariant)
 		{
@@ -296,14 +299,15 @@ public abstract class FDLayout extends Layout
 				}
 			}
 			
-			processedNodeSet = new HashSet<FDLayoutNode>();
+			// A node is marked once processed in this pass, instead of being added to a set
+			int pass = ++this.repulsionPass;
 			
 			// calculate repulsion forces between each nodes and its surrounding
 			for (i = 0; i < lNodes.length; i++)
 			{
 				nodeA = (FDLayoutNode) lNodes[i];
-				this.calculateRepulsionForceOfANode(this.grid, nodeA, processedNodeSet);
-				processedNodeSet.add(nodeA);
+				this.calculateRepulsionForceOfANode(this.grid, nodeA, pass);
+				nodeA.processedMark = pass;
 			}			
 		}
 		else
@@ -700,6 +704,71 @@ public abstract class FDLayout extends Layout
 		}
 	}
 	
+	/**
+	 * The same as {@link #calculateRepulsionForceOfANode(Vector[][], FDLayoutNode, HashSet)},
+	 * with node marks instead of hash sets for the membership checks. A node processed in this
+	 * pass has processedMark == pass. The surrounding set is kept, since its iteration order
+	 * decides the order in which forces are added.
+	 */
+	private void calculateRepulsionForceOfANode(Vector[][] grid, FDLayoutNode nodeA, int pass)
+	{
+		int i,j;
+		
+		if (this.totalIterations % FDLayoutConstants.GRID_CALCULATION_CHECK_PERIOD == 1)
+		{
+			HashSet<Object> surrounding = new HashSet<Object>();
+			int token = ++this.surroundingSearch;
+			FDLayoutNode nodeB;
+			
+			for (i = (nodeA.startX-1); i < (nodeA.finishX+2); i++)
+			{
+				for (j = (nodeA.startY-1); j < (nodeA.finishY+2); j++)
+				{
+					if (!((i < 0) || (j < 0) || (i >= grid.length) || (j >= grid[0].length)))
+					{
+						for (Object obj : grid[i][j])
+						{ 
+							nodeB = (FDLayoutNode) obj;
+							
+							// If both nodes are not members of the same graph, 
+							// or both nodes are the same, skip.
+							if ((nodeA.getOwner() != nodeB.getOwner()) 
+								|| (nodeA == nodeB))
+							{
+								continue;
+							}
+							
+							// check if the repulsion force between 
+							// nodeA and nodeB has already been calculated
+							if (nodeB.processedMark != pass && nodeB.surroundingMark != token)
+							{	
+								double distanceX = Math.abs(nodeA.getCenterX()-nodeB.getCenterX()) - 
+									((nodeA.getWidth()/2) + (nodeB.getWidth()/2));
+								double distanceY = Math.abs(nodeA.getCenterY()-nodeB.getCenterY()) - 
+									((nodeA.getHeight()/2) + (nodeB.getHeight()/2));
+								
+								// if the distance between nodeA and nodeB 
+								// is less then calculation range
+								if ((distanceX <= this.repulsionRange) && (distanceY <= this.repulsionRange))
+								{
+									//then add nodeB to surrounding of nodeA
+									surrounding.add(nodeB);
+									nodeB.surroundingMark = token;
+								}
+							}
+						}
+					}
+				}
+			}
+			nodeA.surrounding = surrounding.toArray();
+		}
+
+		for (i = 0; i < nodeA.surrounding.length; i++)
+		{
+			this.calcRepulsionForce(nodeA, (FDLayoutNode) nodeA.surrounding[i]);
+		}		
+	}
+
 	/**
 	 * This method finds surrounding nodes of nodeA in repulsion range.
 	 * And calculates the repulsion forces between nodeA and its surrounding.
