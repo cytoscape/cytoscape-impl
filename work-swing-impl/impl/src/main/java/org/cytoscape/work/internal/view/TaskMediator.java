@@ -1,7 +1,6 @@
 package org.cytoscape.work.internal.view;
 
 import static org.cytoscape.work.internal.tunables.utils.ViewUtil.invokeOnEDT;
-import static org.cytoscape.work.internal.tunables.utils.ViewUtil.invokeOnEDTAndWait;
 
 import java.util.Properties;
 
@@ -39,7 +38,8 @@ import org.cytoscape.work.swing.StatusBarPanelFactory;
 
 public class TaskMediator implements CyStartListener {
 
-	private TaskStatusBar taskStatusBar;
+	private volatile TaskStatusBar taskStatusBar;
+	private boolean statusBarRequested;
 	private TaskHistoryWindow window;
 	
 	private final TaskHistory taskHistory;
@@ -52,12 +52,20 @@ public class TaskMediator implements CyStartListener {
 	
 	@Override
 	public void handleEvent(CyStartEvent e) {
-		if (taskStatusBar == null) {
-			// We have to initialize and register the status bar here,
-			// after we know the correct Look And Feel has already been set
-			invokeOnEDTAndWait(() -> taskStatusBar = new TaskStatusBar(serviceRegistrar));
+		synchronized (this) {
+			if (statusBarRequested)
+				return;
+			statusBarRequested = true;
+		}
+		
+		// We have to initialize and register the status bar here,
+		// after we know the correct Look And Feel has already been set.
+		// Don't wait for the EDT: CyStartEvent is fired on the thread that starts the apps,
+		// and blocking it here delays the start of every non-core app.
+		invokeOnEDT(() -> {
+			var statusBar = new TaskStatusBar(serviceRegistrar);
 			
-			taskStatusBar.addPropertyChangeListener(TaskStatusBar.TASK_HISTORY_CLICK, evt -> {
+			statusBar.addPropertyChangeListener(TaskStatusBar.TASK_HISTORY_CLICK, evt -> {
 				// Don't need to wrap this method in a SwingUtilities.invokeLater,
 				// because it will only be called on the EDT anyway
 				if (window == null) 
@@ -66,10 +74,12 @@ public class TaskMediator implements CyStartListener {
 				window.open();
 			});
 			
+			taskStatusBar = statusBar;
+			
 			Properties props = new Properties();
 			props.setProperty("type", "TaskStatus");
-			serviceRegistrar.registerService(taskStatusBar, StatusBarPanelFactory.class, props);
-		}
+			serviceRegistrar.registerService(statusBar, StatusBarPanelFactory.class, props);
+		});
 	}
 
 	public void setTitle(Level level, String title) {
