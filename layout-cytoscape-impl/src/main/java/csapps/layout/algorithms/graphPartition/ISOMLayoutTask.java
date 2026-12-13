@@ -50,6 +50,7 @@ public class ISOMLayoutTask  extends AbstractPartitionLayoutTask {
 
 	private int epoch;
 	private double adaption;
+	private int radius;
 	private LayoutPartition partition;
 
 	//Queue, First In First Out, use add() and get(0)/remove(0)
@@ -78,7 +79,18 @@ public class ISOMLayoutTask  extends AbstractPartitionLayoutTask {
 		nodeIndexToLayoutIndex = new OpenLongIntHashMap(PrimeFinder.nextPrime(nodeCount));
 		squared_size = network.getNodeCount() * context.sizeFactor;
 
+		// Index each node once, rather than on every epoch
+		Iterator nodeIter = partition.nodeIterator();
+
+		while (nodeIter.hasNext()) {
+			LayoutNode node = (LayoutNode) nodeIter.next();
+			nodeIndexToLayoutIndex.put(node.getNode().getSUID(), node.getIndex());
+		}
+
 		epoch = 1;
+
+		// Work on a copy, so the user's setting is unchanged and each partition starts from it
+		radius = context.radius;
 
 		adaption = context.initialAdaptation;
 
@@ -106,10 +118,8 @@ public class ISOMLayoutTask  extends AbstractPartitionLayoutTask {
 			LayoutNode node = (LayoutNode) nodeIter.next();
 			long rootGraphIndex = node.getNode().getSUID();
 
-			nodeIndexToLayoutIndex.put(rootGraphIndex, node.getIndex());
-
-			double dx = node.getX();
-			double dy = node.getY();
+			double dx = node.getX() - x;
+			double dy = node.getY() - y;
 			double dist = (dx * dx) + (dy * dy);
 
 			if (dist < minDistance) {
@@ -156,8 +166,8 @@ public class ISOMLayoutTask  extends AbstractPartitionLayoutTask {
 		double factor = Math.exp(-1 * context.coolingFactor * ((1.0 * epoch) / context.maxEpoch));
 		adaption = Math.max(context.minAdaptation, factor * context.initialAdaptation);
 
-		if ((context.radius > context.minRadius) && ((epoch % context.radiusConstantTime) == 0)) {
-			context.radius--;
+		if ((radius > context.minRadius) && ((epoch % context.radiusConstantTime) == 0)) {
+			radius--;
 		}
 	}
 
@@ -199,7 +209,7 @@ public class ISOMLayoutTask  extends AbstractPartitionLayoutTask {
 			currentNode.setY(current_y + (factor * dy));
 			partition.moveNodeToLocation(currentNode);
 
-			if (currData.distance < context.radius) {
+			if (currData.distance < radius) {
 				long[] neighbors = neighborsArray(network, currentNode.getNode());
 
 				for (int neighbor_index = 0; neighbor_index < neighbors.length; ++neighbor_index) {
