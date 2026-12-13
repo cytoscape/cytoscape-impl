@@ -249,7 +249,7 @@ public final class GraphGraphics {
 		}
 
 		m_g2d = graphicsProvider.getGraphics(clear);
-		m_gMinimal = graphicsProvider.getGraphics(clear);
+		m_gMinimal = graphicsProvider.getGraphics(false); // both draw on the same buffer, it only needs clearing once
 
 		setRenderingHints(m_g2d);
 		setRenderingHintsMinimal(m_gMinimal);

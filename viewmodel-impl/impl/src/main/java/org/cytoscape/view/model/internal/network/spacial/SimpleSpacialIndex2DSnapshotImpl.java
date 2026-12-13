@@ -1,12 +1,12 @@
 package org.cytoscape.view.model.internal.network.spacial;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.function.BooleanSupplier;
 
 import org.cytoscape.model.CyEdge;
@@ -28,16 +28,52 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 	private double[] mbrd = null;
 	private float[]  mbrf = null;
 	
-	private Comparator<View<CyNode>> nodeZComparator;
-	private Comparator<View<CyEdge>> edgeZComparator;
-	
 	private QueryResults cachedQueryResults;
 	
 	
 	public SimpleSpacialIndex2DSnapshotImpl(CyNetworkViewSnapshotImpl snapshot) {
 		this.snapshot = snapshot;
-		this.nodeZComparator = Comparator.comparing(node -> snapshot.getNodeZ(node.getSUID()));
-		this.edgeZComparator = Comparator.comparing(edge -> snapshot.getEdgeZ(edge.getSUID()));
+	}
+	
+	
+	/** An item paired with its z value, so the z value is looked up once per item rather than once per comparison. */
+	private record ZEntry<T>(double z, T item) { }
+	
+	private static final Comparator<ZEntry<?>> Z_ORDER = (a, b) -> Double.compare(a.z, b.z);
+	
+	/** An edge together with its endpoint node views, resolved once per query instead of on every render pass. */
+	private record EdgeEntry(View<CyEdge> edge, CyNodeViewSnapshotImpl source, CyNodeViewSnapshotImpl target) { }
+	
+	
+	/**
+	 * Stable sort by z, same order as Collections.sort with a z comparator.
+	 * Skips sorting entirely when every item has the same z (the common case), since a stable sort would not change the order.
+	 */
+	private static <T> List<T> sortByZ(List<T> items, java.util.function.ToDoubleFunction<T> zFunction) {
+		int n = items.size();
+		if(n < 2)
+			return items;
+		
+		double[] z = new double[n];
+		boolean sameZ = true;
+		for(int i = 0; i < n; i++) {
+			z[i] = zFunction.applyAsDouble(items.get(i));
+			if(sameZ && Double.compare(z[i], z[0]) != 0)
+				sameZ = false;
+		}
+		if(sameZ)
+			return items;
+		
+		@SuppressWarnings("unchecked")
+		ZEntry<T>[] entries = new ZEntry[n];
+		for(int i = 0; i < n; i++)
+			entries[i] = new ZEntry<>(z[i], items.get(i));
+		Arrays.sort(entries, Z_ORDER); // stable
+		
+		List<T> sorted = new ArrayList<>(n);
+		for(var entry : entries)
+			sorted.add(entry.item);
+		return sorted;
 	}
 	
 
@@ -199,7 +235,7 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 			}
 		}
 		
-		Collections.sort(overlapNodes, nodeZComparator);
+		overlapNodes = sortByZ(overlapNodes, node -> snapshot.getNodeZ(node.getSUID()));
 		cachedQueryResults = new QueryResults(xMin, yMin, xMax, yMax, overlapNodes);
 		return cachedQueryResults;
 	}
@@ -260,7 +296,7 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 		private final float xMax;
 		private final float yMax;
 		private final List<CyNodeViewSnapshotImpl> overlapNodes;
-		private List<View<CyEdge>> edges;
+		private List<EdgeEntry> edges;
 		
 		QueryResults(float xMin, float yMin, float xMax, float yMax, List<CyNodeViewSnapshotImpl> overlapNodes) {
 			this.xMin = xMin;
@@ -278,30 +314,50 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 			return overlapNodes;
 		}
 		
-		synchronized List<View<CyEdge>> getAdjacentEdges(BooleanSupplier isCancelled) {
+		synchronized List<EdgeEntry> getAdjacentEdges(BooleanSupplier isCancelled) {
 			if(edges == null) {
-				List<View<CyEdge>> tempEdges = new ArrayList<>();
+				List<EdgeEntry> tempEdges = new ArrayList<>();
 				
-				Set<Long> visitedNodes = new HashSet<>();
-				for(var node : overlapNodes) {
+				// Position of each node in overlapNodes. An edge is collected from whichever of its endpoints
+				// comes first, so it is added once; one lookup both decides that and finds the other endpoint.
+				int n = overlapNodes.size();
+				Map<Long,Integer> positions = new HashMap<>(Math.max(16, (int)(n / 0.75f) + 1));
+				for(int i = 0; i < n; i++) {
+					positions.put(overlapNodes.get(i).getSUID(), i);
+				}
+				
+				for(int i = 0; i < n; i++) {
 					if(isCancelled != null && isCancelled.getAsBoolean()) {
 						return null;
 					}
 					
+					var node = overlapNodes.get(i);
 					long nodeSuid = node.getSUID();
 					Iterable<View<CyEdge>> touchingEdges = snapshot.getAdjacentEdgeIterable(nodeSuid);
 					for(View<CyEdge> edge : touchingEdges) {
 						SnapshotEdgeInfo edgeInfo = snapshot.getEdgeInfo(edge);
-						long otherNode = nodeSuid ^ edgeInfo.getSourceViewSUID() ^ edgeInfo.getTargetViewSUID();
-						if(!visitedNodes.contains(otherNode)) {
-							tempEdges.add(edge);
+						long sourceSuid = edgeInfo.getSourceViewSUID();
+						long targetSuid = edgeInfo.getTargetViewSUID();
+						long otherSuid = nodeSuid ^ sourceSuid ^ targetSuid;
+						
+						CyNodeViewSnapshotImpl other;
+						Integer otherPos = positions.get(otherSuid);
+						if(otherPos == null) {
+							other = snapshot.getNodeView(otherSuid); // endpoint outside the query area
+						} else if(otherPos < i) {
+							continue; // already collected from the other endpoint
+						} else {
+							other = overlapNodes.get(otherPos);
 						}
+						
+						var source = sourceSuid == nodeSuid ? node : other;
+						var target = targetSuid == nodeSuid ? node : other;
+						tempEdges.add(new EdgeEntry(edge, source, target));
 					}
-					visitedNodes.add(nodeSuid);
 				}
 				
 				if(snapshot.hasEdgeZ()) {
-					tempEdges.sort(edgeZComparator);
+					tempEdges = sortByZ(tempEdges, entry -> snapshot.getEdgeZ(entry.edge.getSUID()));
 				}
 				
 				edges = tempEdges;
@@ -355,9 +411,9 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 	private class SimpleEdgeEnumerator implements EdgeSpacialIndex2DEnumerator {
 
 		private final int size;
-		private final Iterator<View<CyEdge>> iter;
+		private final Iterator<EdgeEntry> iter;
 		
-		public SimpleEdgeEnumerator(List<View<CyEdge>> edges) {
+		public SimpleEdgeEnumerator(List<EdgeEntry> edges) {
 			this.size = edges.size();
 			this.iter = edges.iterator();
 		}
@@ -374,22 +430,19 @@ public class SimpleSpacialIndex2DSnapshotImpl implements NetworkSpacialIndex2D {
 
 		@Override
 		public View<CyEdge> nextEdge() {
-			return iter.next();
+			return iter.next().edge;
 		}
 		
 		@Override
 		public View<CyEdge> nextEdgeWithNodeExtents(float[] sourceExtents, float[] targetExtents, View<CyNode>[] nodes) {
-			var edge = iter.next();
-			var edgeInfo = snapshot.getEdgeInfo(edge);
-			var sourceNode = snapshot.getNodeView(edgeInfo.getSourceViewSUID());
-			var targetNode = snapshot.getNodeView(edgeInfo.getTargetViewSUID());
-			copyExtents(sourceNode, sourceExtents);
-			copyExtents(targetNode, targetExtents);
+			var entry = iter.next();
+			copyExtents(entry.source, sourceExtents);
+			copyExtents(entry.target, targetExtents);
 			if(nodes != null && nodes.length >= 2) {
-				nodes[0] = sourceNode;
-				nodes[1] = targetNode;
+				nodes[0] = entry.source;
+				nodes[1] = entry.target;
 			}
-			return edge;
+			return entry.edge;
 		}
 	}
 

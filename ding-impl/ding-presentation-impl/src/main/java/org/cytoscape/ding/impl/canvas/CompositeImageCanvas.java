@@ -12,6 +12,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Image;
 import java.awt.Paint;
+import java.awt.image.BufferedImage;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 
@@ -73,8 +74,14 @@ public class CompositeImageCanvas {
 	}
 	
 	
+	/**
+	 * Image type of the layer and composite buffers. They are only drawn onto other images and the screen,
+	 * never written out, so they can use premultiplied alpha, which Java2D composites without per-pixel conversion.
+	 */
+	public static final int BUFFER_IMAGE_TYPE = Integer.getInteger("ding.bufferImageType", BufferedImage.TYPE_INT_ARGB_PRE);
+	
 	private static ImageGraphicsProvider newBuffer(NetworkTransform transform) {
-		return new NetworkImageBuffer(transform);
+		return new NetworkImageBuffer(transform, BUFFER_IMAGE_TYPE);
 	}
 	
 	public EdgeCanvas<ImageGraphicsProvider> getEdgeCanvas() {
@@ -156,6 +163,7 @@ public class CompositeImageCanvas {
 		if(image != null) {
 			Graphics g = composite.getGraphics();
 			g.drawImage(image, dx, dy, null);
+			g.dispose();
 		}
 		return composite;
 	}
@@ -323,6 +331,7 @@ public class CompositeImageCanvas {
 			}
 			g.setColor(color);
 			g.fillRect(0, 0, t.getPixelWidth(), t.getPixelHeight());
+			g.dispose();
 		}
 	}
 

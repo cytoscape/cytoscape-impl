@@ -392,4 +392,49 @@ public class SpacialIndex2DTest {
 		nodes2 = spacialIndex.queryOverlapNodes(-1000, -1000, 1000, 1000, () -> false);
 		assertNotNull(nodes2);
 	}
+	
+	@Test
+	public void testEdgeEnumeratorNodeExtents() {
+		CyNetwork network = networkSupport.getNetwork();
+		CyNode n1 = network.addNode();
+		CyNode n2 = network.addNode();
+		CyNode n3 = network.addNode();
+		CyEdge e12 = network.addEdge(n1, n2, true);
+		CyEdge e31 = network.addEdge(n3, n1, true); // n1 is the target
+		CyEdge e22 = network.addEdge(n2, n2, true); // self loop
+		
+		CyNetworkViewImpl networkView = createNetworkView(network);
+		setGeometry(networkView.getNodeView(n1),  0,  0, 2, 2, 3); // n1 has the highest z, so it is visited last
+		setGeometry(networkView.getNodeView(n2), 10,  0, 4, 4, 1);
+		setGeometry(networkView.getNodeView(n3),  0, 20, 6, 6, 2);
+		
+		CyNetworkViewSnapshot snapshot = networkView.createSnapshot();
+		Map<Long,float[]> expectedExtents = Map.of(
+			snapshot.getNodeView(n1).getSUID(), new float[] { -1, -1,  1,  1 },
+			snapshot.getNodeView(n2).getSUID(), new float[] {  8, -2, 12,  2 },
+			snapshot.getNodeView(n3).getSUID(), new float[] { -3, 17,  3, 23 }
+		);
+		
+		EdgeSpacialIndex2DEnumerator edges = snapshot.getSpacialIndex2D().queryAllEdges(null);
+		assertEquals(3, edges.size());
+		
+		float[] srcExtents = new float[4];
+		float[] trgExtents = new float[4];
+		@SuppressWarnings("unchecked")
+		View<CyNode>[] nodes = new View[2];
+		int count = 0;
+		while(edges.hasNext()) {
+			View<CyEdge> edge = edges.nextEdgeWithNodeExtents(srcExtents, trgExtents, nodes);
+			var info = snapshot.getEdgeInfo(edge);
+			assertEquals(info.getSourceViewSUID(), nodes[0].getSUID().longValue());
+			assertEquals(info.getTargetViewSUID(), nodes[1].getSUID().longValue());
+			assertArrayEquals(expectedExtents.get(nodes[0].getSUID()), srcExtents, 0.0001f);
+			assertArrayEquals(expectedExtents.get(nodes[1].getSUID()), trgExtents, 0.0001f);
+			count++;
+		}
+		assertEquals(3, count);
+		assertNotNull(snapshot.getEdgeView(e12));
+		assertNotNull(snapshot.getEdgeView(e31));
+		assertNotNull(snapshot.getEdgeView(e22));
+	}
 }
