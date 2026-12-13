@@ -35,7 +35,8 @@ import java.awt.font.GlyphVector;
  */
 public class LabelLineInfo {
 	
-	private static char[] charBuff = new char[20];
+	// Labels are laid out by the edge and node layers on different threads, so each thread has its own buffer.
+	private static final ThreadLocal<char[][]> charBuff = ThreadLocal.withInitial(() -> new char[][] { new char[20] });
 	
 	private final LabelInfo parent;
 	private final String text;
@@ -53,11 +54,13 @@ public class LabelLineInfo {
 	}
 
 	private GlyphVector createGlyphVector() {
-		if (text.length() > charBuff.length) {
-			charBuff = new char[Math.max(charBuff.length * 2, text.length())];
+		char[][] holder = charBuff.get();
+		char[] buff = holder[0];
+		if (text.length() > buff.length) {
+			buff = holder[0] = new char[Math.max(buff.length * 2, text.length())];
 		}
-		text.getChars(0, text.length(), charBuff, 0);
-		return parent.getFont().layoutGlyphVector(parent.getFontRenderContext(), charBuff, 0, text.length(), Font.LAYOUT_NO_LIMIT_CONTEXT);
+		text.getChars(0, text.length(), buff, 0);
+		return parent.getFont().layoutGlyphVector(parent.getFontRenderContext(), buff, 0, text.length(), Font.LAYOUT_NO_LIMIT_CONTEXT);
 	}
 	
 	public GlyphVector getGlyphVector() {

@@ -19,6 +19,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.cytoscape.ding.impl.canvas.GraphicsProvider;
 import org.cytoscape.ding.impl.canvas.NetworkTransform;
@@ -149,11 +150,19 @@ public final class GraphGraphics {
 	};
 		
 	// Mapping from node to its border stroke object.
-	private static final Map<Float,Stroke> borderStrokes = new HashMap<>();
-	private static final Map<Byte,NodeShape> nodeShapes;
+	private static final Map<Float,Stroke> borderStrokes = new ConcurrentHashMap<>();
+	
+	/**
+	 * Node shape objects reuse mutable geometry, so each thread gets its own set. Layers are painted on
+	 * different threads (and the picker runs on the EDT) and would otherwise corrupt each other's shapes.
+	 */
+	private static final ThreadLocal<Map<Byte,NodeShape>> nodeShapes = ThreadLocal.withInitial(GraphGraphics::createNodeShapes);
+	/** Coordinates of custom shapes from defineCustomNodeShape(), instantiated per thread on first use. */
+	private static final Map<Byte,double[]> customNodeShapeCoords = new ConcurrentHashMap<>();
 	private static final Map<ArrowShape, Arrow> arrows;
-	static {		
-		nodeShapes = new HashMap<>();
+	
+	private static Map<Byte,NodeShape> createNodeShapes() {
+		Map<Byte,NodeShape> nodeShapes = new HashMap<>();
 		nodeShapes.put(SHAPE_RECTANGLE, new RectangleNodeShape()); 
 		nodeShapes.put(SHAPE_ELLIPSE, new EllipseNodeShape()); 
 		nodeShapes.put(SHAPE_ROUNDED_RECTANGLE, new RoundedRectangleNodeShape()); 
@@ -173,7 +182,23 @@ public final class GraphGraphics {
 		nodeShapes.put(SHAPE_ROUND_OCTAGON, new PolygonNodeShape(SHAPE_ROUND_OCTAGON, PolygonNodeShape.OCTAGON_POINTS, true));
 		nodeShapes.put(SHAPE_TAG, new PolygonNodeShape(SHAPE_TAG, PolygonNodeShape.TAG_POINTS, false));
 		nodeShapes.put(SHAPE_ROUND_TAG, new PolygonNodeShape(SHAPE_ROUND_TAG, PolygonNodeShape.TAG_POINTS, true));
-
+		return nodeShapes;
+	}
+	
+	private static NodeShape nodeShape(byte type) {
+		var shapes = nodeShapes.get();
+		var ns = shapes.get(type);
+		if(ns == null) {
+			var coords = customNodeShapeCoords.get(type);
+			if(coords != null) {
+				ns = new LegacyCustomNodeShape(coords, type);
+				shapes.put(type, ns);
+			}
+		}
+		return ns;
+	}
+	
+	static {
 		arrows = new HashMap<>();
 		arrows.put(ArrowShapeVisualProperty.NONE, new NoArrow());
 		arrows.put(ArrowShapeVisualProperty.DELTA, new DeltaArrow());
@@ -621,7 +646,7 @@ public final class GraphGraphics {
 			throw new IllegalStateException( "too many custom node shapes are already defined");
 
 		m_lastCustomShapeType++;
-		nodeShapes.put(nextCustomShapeType, new LegacyCustomNodeShape(polyCoords,nextCustomShapeType));
+		customNodeShapeCoords.put(nextCustomShapeType, polyCoords);
 
 		return nextCustomShapeType;
 	}
@@ -658,7 +683,7 @@ public final class GraphGraphics {
 		if ( !customNodeShapeExists(customShape) )
 			return null;
 
-		LegacyCustomNodeShape ns = (LegacyCustomNodeShape)(nodeShapes.get(customShape));
+		LegacyCustomNodeShape ns = (LegacyCustomNodeShape)(nodeShape(customShape));
 		return ns.getCoords();
 	}
 
@@ -680,14 +705,12 @@ public final class GraphGraphics {
 					"a custom node shape is already defined in this GraphGraphics");
 		}
 
-		for (Map.Entry<Byte, NodeShape> entry : grafx.nodeShapes.entrySet()) {
-			nodeShapes.put(entry.getKey(), entry.getValue());
-			m_lastCustomShapeType++;
-		}
+		// custom shape definitions are shared by all instances, only the counter is per instance
+		m_lastCustomShapeType = grafx.m_lastCustomShapeType;
 	}
 
 	private static Shape getShape(byte nodeShape, float xMin, float yMin, float xMax, float yMax) {
-		NodeShape ns = nodeShapes.get(nodeShape);
+		NodeShape ns = nodeShape(nodeShape);
 		return ns == null ? null : ns.getShape(xMin, yMin, xMax, yMax);
 	}
 
@@ -699,7 +722,10 @@ public final class GraphGraphics {
 	public static Map<Byte, Shape> getNodeShapes() {
 		final Map<Byte, Shape> shapeMap = new HashMap<>();
 
-		for ( NodeShape ns : nodeShapes.values() ) {
+		for (byte type : customNodeShapeCoords.keySet())
+			nodeShape(type); // instantiate custom shapes for this thread
+		
+		for ( NodeShape ns : nodeShapes.get().values() ) {
 			final Shape shape = ns.getShape(0f, 0f, DEF_SHAPE_SIZE, DEF_SHAPE_SIZE);
 			shapeMap.put(ns.getType(), new GeneralPath( shape ));
 		}
@@ -1572,7 +1598,7 @@ public final class GraphGraphics {
 	 */
 	public static final boolean computeEdgeIntersection(byte nodeShape, float xMin, float yMin, float xMax,
 			float yMax, float offset, float ptX, float ptY, float[] returnVal) {
-		NodeShape ns = nodeShapes.get(nodeShape);
+		NodeShape ns = nodeShape(nodeShape);
 		return ns == null ? false : ns.computeEdgeIntersection(xMin, yMin, xMax, yMax, ptX, ptY, returnVal);
 	}
 

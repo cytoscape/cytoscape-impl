@@ -18,6 +18,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.Locale;
 import java.util.Random;
 
@@ -117,6 +120,12 @@ public class RenderBenchmark {
 		@Override public double getNestedNetworkImageScaleFactor() { return 1.0; }
 	}
 
+	private static final ExecutorService layerExecutor = Executors.newSingleThreadExecutor(r -> {
+		var thread = new Thread(r, "benchmark-layer-painter");
+		thread.setDaemon(true);
+		return thread;
+	});
+
 	public static void main(String[] args) throws IOException {
 		new RenderBenchmark().benchmark();
 		System.exit(0); // DRenderingEngine-free, but Swing/AWT may leave non-daemon threads behind
@@ -138,8 +147,8 @@ public class RenderBenchmark {
 		out.append(String.format(Locale.ROOT, "Ding render benchmark  %dx%d  iterations=%d  cores=%d  java=%s  bufferImageType=%d%n",
 				WIDTH, HEIGHT, iterations, Runtime.getRuntime().availableProcessors(), System.getProperty("java.version"),
 				CompositeImageCanvas.BUFFER_IMAGE_TYPE));
-		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s%n",
-				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame"));
+		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s%n",
+				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame", "parFrame"));
 		System.out.print(out);
 
 		for (Scenario s : SCENARIOS) {
@@ -186,7 +195,9 @@ public class RenderBenchmark {
 		var nodeGrafx = new GraphGraphics(nodeBuffer);
 
 		long[] tNodeQ = new long[iterations], tEdgeQ = new long[iterations], tEdges = new long[iterations],
-				tNodes = new long[iterations], tComp = new long[iterations], tFrame = new long[iterations];
+				tNodes = new long[iterations], tComp = new long[iterations], tFrame = new long[iterations],
+				tParFrame = new long[iterations];
+		int mismatchedFrames = 0;
 
 		for (int i = -WARMUP; i < iterations; i++) {
 			// A fresh snapshot has an empty query cache, as after any model change.
@@ -215,6 +226,7 @@ public class RenderBenchmark {
 			g.drawImage(nodeBuffer.getImage(), 0, 0, null);
 			g.dispose();
 			long t5 = System.nanoTime();
+			int[] seqPixels = pixels(comp);
 
 			if (i >= 0) {
 				tNodeQ[i] = t1 - t0;
@@ -224,11 +236,37 @@ public class RenderBenchmark {
 				tComp[i] = t5 - t4;
 				tFrame[i] = t5 - t0;
 			}
+			
+			// Same frame with the edge layer (including its query) painted on a worker thread while this
+			// thread paints nodes, as CompositeImageCanvas does when PARALLEL_LAYERS is on.
+			CyNetworkViewSnapshot parSnapshot = view.createSnapshot();
+			long p0 = System.nanoTime();
+			RenderDetailFlags parFlags = RenderDetailFlags.create(parSnapshot, transform, lod, UpdateType.ALL_FULL);
+			var edgeTask = CompletableFuture.runAsync(() -> {
+				edgeGrafx.update(parFlags, true);
+				GraphRenderer.renderEdges(new NoOutputProgressMonitor(), edgeGrafx, parSnapshot, parFlags, nodeDetails, edgeDetails, labelCache);
+			}, layerExecutor);
+			nodeGrafx.update(parFlags, true);
+			GraphRenderer.renderNodes(new NoOutputProgressMonitor(), nodeGrafx, parSnapshot, parFlags, nodeDetails, Collections.emptySet(), labelCache);
+			edgeTask.join();
+			Image parComp = composite.getImage();
+			Graphics2D pg = (Graphics2D) parComp.getGraphics();
+			pg.setColor(Color.WHITE);
+			pg.fillRect(0, 0, transform.getPixelWidth(), transform.getPixelHeight());
+			pg.drawImage(edgeBuffer.getImage(), 0, 0, null);
+			pg.drawImage(nodeBuffer.getImage(), 0, 0, null);
+			pg.dispose();
+			long p1 = System.nanoTime();
+			if (i >= 0)
+				tParFrame[i] = p1 - p0;
+			if (!Arrays.equals(seqPixels, pixels(parComp)))
+				mismatchedFrames++;
 		}
 
-		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s%n",
+		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s%n",
 				s.name, network.getNodeCount(), network.getEdgeCount(),
-				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame));
+				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParFrame))
+				+ (mismatchedFrames == 0 ? "" : String.format(Locale.ROOT, "  WARNING: %d parallel frames differ from the sequential frame%n", mismatchedFrames));
 	}
 
 	/** Nodes on a jittered grid; each node links to a few nearby nodes, like a laid-out network. */
@@ -286,6 +324,11 @@ public class RenderBenchmark {
 		double cy = (mbr[1] + mbr[3]) / 2.0;
 		double scale = Math.min(WIDTH / (double) (mbr[2] - mbr[0]), HEIGHT / (double) (mbr[3] - mbr[1])) * 0.98 * zoom;
 		transform.setScaleFactorAndCenter(scale, cx, cy);
+	}
+
+	private static int[] pixels(Image image) {
+		var buffered = (java.awt.image.BufferedImage) image;
+		return buffered.getRGB(0, 0, buffered.getWidth(), buffered.getHeight(), null, 0, buffered.getWidth());
 	}
 
 	private static String ms(long[] nanos) {
