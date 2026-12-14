@@ -8,11 +8,11 @@ import static org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation.Can
 import static org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation.CanvasID.FOREGROUND;
 
 import java.awt.Color;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.Image;
 import java.awt.Paint;
+import java.awt.image.BufferedImage;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 
 import org.cytoscape.ding.debug.DebugRootProgressMonitor;
@@ -38,10 +38,14 @@ public class CompositeImageCanvas {
 	private final EdgeCanvas<ImageGraphicsProvider> edgeCanvas;
 	private final AnnotationCanvas<ImageGraphicsProvider> bgAnnotationCanvas;
 	
+	private static final Color TRANSPARENT = new Color(0, 0, 0, 0);
+	
 	private Color bgColor = Color.WHITE;
 	
 	private GraphLOD lod;
-	private final ImageGraphicsProvider image;
+	/** The composite, opaque when the background is, since an opaque image is the cheapest to copy to the screen. */
+	private final ImageGraphicsProvider opaqueImage;
+	private final ImageGraphicsProvider alphaImage;
 	private final NetworkTransform transform;
 	
 	private final double[] weights;
@@ -53,7 +57,8 @@ public class CompositeImageCanvas {
 		this.re = re;
 		this.lod = lod;
 		this.transform = new NetworkTransform(w, h);
-		this.image = newBuffer(transform);
+		this.opaqueImage = new NetworkImageBuffer(transform, OPAQUE_COMPOSITE_TYPE);
+		this.alphaImage = new NetworkImageBuffer(transform, BufferedImage.TYPE_INT_ARGB);
 		
 		selectionCanvas = new SelectionCanvas<>(NullGraphicsProvider.INSTANCE, re);
 		fgAnnotationCanvas = new AnnotationCanvas<>(NullGraphicsProvider.INSTANCE, re, FOREGROUND);
@@ -73,8 +78,26 @@ public class CompositeImageCanvas {
 	}
 	
 	
+	/**
+	 * Image type of the layer buffers. They are only drawn onto other images and the screen,
+	 * never written out, so they can use premultiplied alpha, which Java2D composites without per-pixel conversion.
+	 */
+	public static final int BUFFER_IMAGE_TYPE = Integer.getInteger("ding.bufferImageType", BufferedImage.TYPE_INT_ARGB_PRE);
+	
+	/**
+	 * Image type of the composite when the background is opaque. It is copied to the screen on every frame,
+	 * and an opaque image needs no blending there, which is much faster than an image with alpha.
+	 */
+	public static final int OPAQUE_COMPOSITE_TYPE = Integer.getInteger("ding.compositeImageType", BufferedImage.TYPE_INT_RGB);
+	
+	/**
+	 * When true the edge layer, usually the most expensive one, is painted on a worker thread
+	 * while the frame thread paints the other layers. Set -Dding.parallelLayers=false to paint sequentially.
+	 */
+	public static final boolean PARALLEL_LAYERS = Boolean.parseBoolean(System.getProperty("ding.parallelLayers", "true"));
+	
 	private static ImageGraphicsProvider newBuffer(NetworkTransform transform) {
-		return new NetworkImageBuffer(transform);
+		return new NetworkImageBuffer(transform, BUFFER_IMAGE_TYPE);
 	}
 	
 	public EdgeCanvas<ImageGraphicsProvider> getEdgeCanvas() {
@@ -148,19 +171,6 @@ public class CompositeImageCanvas {
 	}
 	
 	
-	private Image overlayImage(Image composite, Image image) {
-		return overlayImage(composite, image, 0, 0);
-	}
-	
-	private Image overlayImage(Image composite, Image image, int dx, int dy) {
-		if(image != null) {
-			Graphics g = composite.getGraphics();
-			g.drawImage(image, dx, dy, null);
-		}
-		return composite;
-	}
-	
-	
 	public static class PaintParameters {
 		private final boolean isPan;
 		private final UpdateType update;
@@ -209,7 +219,8 @@ public class CompositeImageCanvas {
 	
 	/**
 	 * Starts painting on a single separate thread. 
-	 * Each layer of the canvas is painted sequentially in order. 
+	 * The edge layer is painted on a worker thread at the same time as the other layers (see PARALLEL_LAYERS),
+	 * then the layers are composited in order.
 	 * Returns an ImageFuture that represents the result of the painting.
 	 * To get the Image buffer from the ImageFuture call future.join().
 	 */
@@ -244,65 +255,75 @@ public class CompositeImageCanvas {
 		var pms = pm.split(weights);
 		pm.start("Frame"); // debug message
 		
-		// Render layers from bottom to top
-		
-		// Background color
-		Image composite = image.getImage();
-		fill(composite, bgColor);
-		
-		// Annotation background layer
-		if(renderAnnotationCanvas(params.update)) {
-			Image image = bgAnnotationCanvas.paintAndGet(pms[0], flags).getImage();
-			overlayImage(composite, image);
-		} else {
-			Image image = bgAnnotationCanvas.getCurrent(pms[0]).getImage();
-			overlayImage(composite, image);
+		// Start the edge layer first so it can be painted on a worker thread while this thread paints the others.
+		// The layers draw into separate buffers and are composited in order at the end.
+		boolean paintEdges = renderEdgeCanvas(params.update) && !params.isPan;
+		CompletableFuture<Image> edgeFuture = null;
+		if(paintEdges && PARALLEL_LAYERS) {
+			edgeFuture = CompletableFuture.supplyAsync(() -> edgeCanvas.paintAndGet(pms[1], flags).getImage(), PaintExecutors.LAYERS);
 		}
 		
-		// Edge layer
-		if(renderEdgeCanvas(params.update)) {
-			if(params.isPan) {
-				// edge buffer pan optimization
-				Image image = params.slowCanvas.getEdgeCanvas().getGraphicsProvier().getImage();
+		Image composite;
+		try {
+			// Annotation background layer
+			Image bgImage = renderAnnotationCanvas(params.update)
+				? bgAnnotationCanvas.paintAndGet(pms[0], flags).getImage()
+				: bgAnnotationCanvas.getCurrent(pms[0]).getImage();
+			
+			// Edge layer, when not painted on a worker thread
+			Image edgeImage = null;
+			if(params.isPan && renderEdgeCanvas(params.update)) {
+				// edge buffer pan optimization, the slow canvas's edge buffer is drawn offset below
 				ProgressMonitor.notNull(pms[1]).emptyTask(edgeCanvas.getCanvasDebugName());
-				overlayImage(composite, image, params.panDx, params.panDy);
 				pms[1].addProgress(1.0);
-			} else {
-				Image image = edgeCanvas.paintAndGet(pms[1], flags).getImage();
-				overlayImage(composite, image);
+			} else if(paintEdges && edgeFuture == null) {
+				edgeImage = edgeCanvas.paintAndGet(pms[1], flags).getImage();
+			} else if(!paintEdges) {
+				edgeImage = edgeCanvas.getCurrent(pms[1]).getImage();
 			}
-		} else {
-			Image image = edgeCanvas.getCurrent(pms[1]).getImage();
-			overlayImage(composite, image);
+			
+			// Node layer
+			Image nodeImage = renderNodeCanvas(params.update)
+				? nodeCanvas.paintAndGet(pms[2], flags).getImage()
+				: nodeCanvas.getCurrent(pms[2]).getImage();
+			
+			// Annotation foreground layer
+			Image fgImage = renderAnnotationCanvas(params.update)
+				? fgAnnotationCanvas.paintAndGet(pms[3], flags).getImage()
+				: fgAnnotationCanvas.getCurrent(pms[3]).getImage();
+			
+			// Annotation selection layer
+			Image selectionImage = renderAnnotationCanvas(params.update)
+				? selectionCanvas.paintAndGet(pms[4], flags).getImage()
+				: selectionCanvas.getCurrent(pms[4]).getImage();
+			
+			if(edgeFuture != null) {
+				edgeImage = joinLayer(edgeFuture);
+				edgeFuture = null;
+			}
+			
+			// Composite layers from bottom to top, in horizontal bands on several threads for large images
+			var compositor = new LayerCompositor().add(bgImage);
+			if(params.isPan && renderEdgeCanvas(params.update)) {
+				Image panImage = params.slowCanvas.getEdgeCanvas().getGraphicsProvier().getImage();
+				compositor.add(panImage, params.panDx, params.panDy);
+			} else {
+				compositor.add(edgeImage);
+			}
+			compositor.add(nodeImage).add(fgImage).add(selectionImage);
+			boolean opaque = bgColor != null && bgColor.getAlpha() == 255;
+			composite = (opaque ? opaqueImage : alphaImage).getImage();
+			compositor.composite((BufferedImage) composite, bgColor == null ? TRANSPARENT : bgColor, PaintExecutors.LAYERS);
+		} finally {
+			// Never return while the edge layer is still painting, the next frame would paint into the same buffer.
+			if(edgeFuture != null) {
+				try {
+					edgeFuture.join();
+				} catch(CompletionException | java.util.concurrent.CancellationException e) {
+					// the exception from this thread is the one that propagates
+				}
+			}
 		}
-		
-		// Node layer
-		if(renderNodeCanvas(params.update)) {
-			Image image = nodeCanvas.paintAndGet(pms[2], flags).getImage();
-			overlayImage(composite, image);
-		} else {
-			Image image = nodeCanvas.getCurrent(pms[2]).getImage();
-			overlayImage(composite, image);
-		}
-		
-		// Annotation foreground layer
-		if(renderAnnotationCanvas(params.update)) {
-			Image image = fgAnnotationCanvas.paintAndGet(pms[3], flags).getImage();
-			overlayImage(composite, image);
-		} else {
-			Image image = fgAnnotationCanvas.getCurrent(pms[3]).getImage();
-			overlayImage(composite, image);
-		}
-		
-		// Annotation selection layer
-		if(renderAnnotationCanvas(params.update)) {
-			Image image = selectionCanvas.paintAndGet(pms[4], flags).getImage();
-			overlayImage(composite, image);
-		} else {
-			Image image = selectionCanvas.getCurrent(pms[4]).getImage();
-			overlayImage(composite, image);
-		}
-		
 		
 		params.done();
 		if(pm instanceof DebugRootProgressMonitor) // MKTODO hackey
@@ -313,16 +334,15 @@ public class CompositeImageCanvas {
 		return composite;
 	}
 	
-	
-	private void fill(Image image, Color color) {
-		NetworkTransform t = getTransform();
-		Graphics2D g = (Graphics2D) image.getGraphics();
-		if(g != null) {
-			if(color == null) {
-				color = new Color(0,0,0,0); // transparent
-			}
-			g.setColor(color);
-			g.fillRect(0, 0, t.getPixelWidth(), t.getPixelHeight());
+	private static Image joinLayer(CompletableFuture<Image> future) {
+		try {
+			return future.join();
+		} catch(CompletionException e) {
+			if(e.getCause() instanceof RuntimeException re)
+				throw re;
+			if(e.getCause() instanceof Error err)
+				throw err;
+			throw e;
 		}
 	}
 

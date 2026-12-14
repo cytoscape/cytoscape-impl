@@ -42,6 +42,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+import java.util.function.IntFunction;
 
 import org.cytoscape.ding.impl.work.DiscreteProgressMonitor;
 import org.cytoscape.ding.impl.work.ProgressMonitor;
@@ -76,16 +80,204 @@ import org.cytoscape.view.vizmap.VisualPropertyDependency;
 public final class GraphRenderer {
 	
 	
+	/**
+	 * Visible edges in drawing order, with the extents of their end nodes.
+	 */
+	private interface EdgeSource {
+		int size();
+		boolean hasNext();
+		/** Fills srcExtents and trgExtents, and nodes (if not null) with the source and target node. */
+		View<CyEdge> next(float[] srcExtents, float[] trgExtents, View<CyNode>[] nodes);
+	}
+	
+	private static EdgeSource edgeSource(EdgeSpacialIndex2DEnumerator edgeHits) {
+		return new EdgeSource() {
+			@Override public int size() { return edgeHits.size(); }
+			@Override public boolean hasNext() { return edgeHits.hasNext(); }
+			@Override public View<CyEdge> next(float[] srcExtents, float[] trgExtents, View<CyNode>[] nodes) {
+				return edgeHits.nextEdgeWithNodeExtents(srcExtents, trgExtents, nodes);
+			}
+		};
+	}
+	
+	private record EdgeHit(View<CyEdge> edge, float[] srcExtents, float[] trgExtents, View<CyNode> source, View<CyNode> target) { }
+	
+	private static EdgeSource edgeSource(EdgeHit[] hits, int from, int to) {
+		return new EdgeSource() {
+			int i = from;
+			@Override public int size() { return to - from; }
+			@Override public boolean hasNext() { return i < to; }
+			@Override public View<CyEdge> next(float[] srcExtents, float[] trgExtents, View<CyNode>[] nodes) {
+				EdgeHit hit = hits[i++];
+				System.arraycopy(hit.srcExtents, 0, srcExtents, 0, 4);
+				System.arraycopy(hit.trgExtents, 0, trgExtents, 0, 4);
+				if(nodes != null) {
+					nodes[0] = hit.source;
+					nodes[1] = hit.target;
+				}
+				return hit.edge;
+			}
+		};
+	}
+	
+	private static EdgeSpacialIndex2DEnumerator queryEdges(ProgressMonitor pm, GraphGraphics grafx, CyNetworkViewSnapshot netView, RenderDetailFlags flags) {
+		Rectangle2D.Float area = grafx.getTransform().getNetworkVisibleAreaNodeCoords();
+		if (flags.renderEdges() == RenderEdges.ALL)
+			return netView.getSpacialIndex2D().queryAllEdges(pm::isCancelled);
+		else
+			return netView.getSpacialIndex2D().queryOverlapEdges(area.x, area.y, area.x + area.width, area.y + area.height, pm::isCancelled);
+	}
+	
+	
 	public static void renderEdges(ProgressMonitor pm, GraphGraphics grafx, CyNetworkViewSnapshot netView,
+			RenderDetailFlags flags, NodeDetails nodeDetails, EdgeDetails edgeDetails,
+			LabelInfoProvider labelInfoProvider) {
+		
+		if(flags.renderEdges() == RenderEdges.NONE) {
+			return;
+		}
+		var edgeHits = queryEdges(pm, grafx, netView, flags);
+		if(edgeHits == null) // cancelled
+			return;
+		
+		renderEdges(pm, grafx, edgeSource(edgeHits), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+	}
+	
+	
+	/**
+	 * Renders the edge layer split across several buffers so it can use several cores. The visible edges are
+	 * divided, in drawing order, into consecutive slices. Slice i is drawn into slices[i]; slice 0 on the calling
+	 * thread and the others on the executor. Drawing slices[1..n-1] over slices[0] in order gives the same image as
+	 * drawing every edge into one buffer, because each edge is drawn together with its label.
+	 * <br>
+	 * slices[0] must already be updated (cleared) by the caller, the others are updated here as they are used.
+	 * The executor must not run tasks that wait for other tasks, or it could deadlock.
+	 * <br>
+	 * Fewer slices than given are used when the edges are cheap to draw compared to clearing and compositing a
+	 * buffer, see {@link #sliceCount}.
+	 * 
+	 * @return the number of slices drawn, the caller composites slices[1] to slices[n-1] onto slices[0].
+	 */
+	public static int renderEdgesSliced(ProgressMonitor pm, GraphGraphics[] slices, Executor executor,
+			CyNetworkViewSnapshot netView, RenderDetailFlags flags, NodeDetails nodeDetails, EdgeDetails edgeDetails,
+			LabelInfoProvider labelInfoProvider) {
+		return renderEdgesSliced(pm, slices.length, i -> slices[i], executor, netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+	}
+	
+	/**
+	 * Draws the edges split into up to maxSlices slices, slice i into sliceGraphics.apply(i), which is called on
+	 * this thread and only for the slices used. Slice 0 is drawn on this thread, the others on the executor.
+	 * Returns the number of slices used; the caller composites slices 1 to n-1 over slice 0, in order.
+	 */
+	public static int renderEdgesSliced(ProgressMonitor pm, int maxSlices, IntFunction<GraphGraphics> sliceGraphics,
+			Executor executor, CyNetworkViewSnapshot netView, RenderDetailFlags flags, NodeDetails nodeDetails,
+			EdgeDetails edgeDetails, LabelInfoProvider labelInfoProvider) {
+		
+		if(flags.renderEdges() == RenderEdges.NONE) {
+			return 1;
+		}
+		var first = sliceGraphics.apply(0);
+		var edgeHits = queryEdges(pm, first, netView, flags);
+		if(edgeHits == null) // cancelled
+			return 1;
+		
+		int edgeCount = edgeHits.size();
+		var transform = first.getTransform();
+		long pixels = (long) transform.getPixelWidth() * transform.getPixelHeight();
+		int n = sliceCount(maxSlices, edgeCount, flags.has(LOD_HIGH_DETAIL), pixels);
+		if(n <= 1) {
+			renderEdges(pm, first, edgeSource(edgeHits), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+			return 1;
+		}
+		
+		// Every slice is made before any is submitted, so a failed allocation leaves nothing running.
+		GraphGraphics[] slices = new GraphGraphics[n];
+		for(int i = 0; i < n; i++)
+			slices[i] = i == 0 ? first : sliceGraphics.apply(i);
+		
+		@SuppressWarnings("unchecked")
+		View<CyNode>[] nodeBuff = new View[2];
+		EdgeHit[] hits = new EdgeHit[edgeCount];
+		int count = 0;
+		while(edgeHits.hasNext() && count < edgeCount) {
+			float[] src = new float[4], trg = new float[4];
+			View<CyEdge> edge = edgeHits.nextEdgeWithNodeExtents(src, trg, nodeBuff);
+			hits[count++] = new EdgeHit(edge, src, trg, nodeBuff[0], nodeBuff[1]);
+		}
+		
+		double[] weights = new double[n];
+		java.util.Arrays.fill(weights, 1.0);
+		ProgressMonitor[] pms = pm.split(weights);
+		
+		@SuppressWarnings("unchecked")
+		CompletableFuture<Void>[] futures = new CompletableFuture[n];
+		Throwable error = null;
+		try {
+			for(int i = 1; i < n; i++) {
+				final int slice = i;
+				final int from = (int)((long)count * i / n);
+				final int to   = (int)((long)count * (i + 1) / n);
+				futures[i] = CompletableFuture.runAsync(() -> {
+					slices[slice].update(flags, true);
+					renderEdges(pms[slice], slices[slice], edgeSource(hits, from, to), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+				}, executor);
+			}
+			renderEdges(pms[0], slices[0], edgeSource(hits, 0, (int)((long)count / n)), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+		} catch(Throwable t) { // Errors too: the slices below must still be waited for
+			error = t;
+		}
+		// Always wait for every slice that was submitted, the buffers must not be used while other threads
+		// still draw into them. The first failure is the one rethrown.
+		for(int i = 1; i < n; i++) {
+			if(futures[i] == null)
+				continue;
+			try {
+				futures[i].join();
+			} catch(CompletionException e) {
+				if(error == null)
+					error = e.getCause() != null ? e.getCause() : e;
+			} catch(RuntimeException e) { // cancelled
+				if(error == null)
+					error = e;
+			}
+		}
+		if(error instanceof RuntimeException re)
+			throw re;
+		if(error instanceof Error err)
+			throw err;
+		if(error != null)
+			throw new CompletionException(error);
+		return n;
+	}
+	
+	
+	// Rough costs measured with RenderBenchmark, only their ratios matter.
+	private static final double LOW_DETAIL_NANOS_PER_EDGE  = 600;
+	private static final double HIGH_DETAIL_NANOS_PER_EDGE = 5000;
+	/** Clearing a slice buffer and compositing it onto the edge buffer. */
+	private static final double NANOS_PER_SLICE_PIXEL = 1.2;
+	
+	/**
+	 * Number of slices that minimises the edge layer time, modelled as edgeTime / n + (n - 1) * sliceOverhead.
+	 * The optimum is sqrt(edgeTime / sliceOverhead). Low detail edges (drawn while panning, zooming and dragging)
+	 * are so cheap that on a large window splitting them usually costs more than it saves.
+	 */
+	static int sliceCount(int maxSlices, int edgeCount, boolean highDetail, long pixels) {
+		if(maxSlices <= 1 || edgeCount < 2)
+			return 1;
+		double edgeTime = edgeCount * (highDetail ? HIGH_DETAIL_NANOS_PER_EDGE : LOW_DETAIL_NANOS_PER_EDGE);
+		double sliceOverhead = Math.max(1, pixels) * NANOS_PER_SLICE_PIXEL;
+		int n = (int) Math.round(Math.sqrt(edgeTime / sliceOverhead));
+		return Math.max(1, Math.min(Math.min(maxSlices, edgeCount), n));
+	}
+	
+	
+	private static void renderEdges(ProgressMonitor pm, GraphGraphics grafx, EdgeSource edgeHits, CyNetworkViewSnapshot netView,
 			RenderDetailFlags flags, NodeDetails nodeDetails, EdgeDetails edgeDetails,
 			LabelInfoProvider labelInfoProvider) {
 		
 		// Render the edges first.  No edge shall be rendered twice.  Render edge labels.  
 		// A label is not necessarily on top of every edge; it is only on top of the edge it belongs to.
-
-		if(flags.renderEdges() == RenderEdges.NONE) {
-			return;
-		}
 		
 		final float[] floatBuff1 = new float[4];
 		final float[] floatBuff2 = new float[4];
@@ -96,17 +288,6 @@ public final class GraphRenderer {
 		final double[] doubleBuff2 = new double[2];
 		final double[] offsetBuff = new double[2];
 		final GeneralPath path2d = new GeneralPath();
-		
-		EdgeSpacialIndex2DEnumerator edgeHits;
-		Rectangle2D.Float area = grafx.getTransform().getNetworkVisibleAreaNodeCoords();
-		
-		if (flags.renderEdges() == RenderEdges.ALL)
-			edgeHits = netView.getSpacialIndex2D().queryAllEdges(pm::isCancelled);
-		else
-			edgeHits = netView.getSpacialIndex2D().queryOverlapEdges(area.x, area.y, area.x + area.width, area.y + area.height, pm::isCancelled);
-		
-		if(edgeHits == null) // cancelled
-			return;
 		
 		if (flags.not(LOD_HIGH_DETAIL)) { // Low detail.
 
@@ -122,7 +303,7 @@ public final class GraphRenderer {
 					return;
 				}
 				
-				View<CyEdge> edge = edgeHits.nextEdgeWithNodeExtents(floatBuff1, floatBuff2, null);
+				View<CyEdge> edge = edgeHits.next(floatBuff1, floatBuff2, null);
 				
 				float sourceNodeX = (floatBuff1[0] + floatBuff1[2]) / 2;
 				float sourceNodeY = (floatBuff1[1] + floatBuff1[3]) / 2;
@@ -155,7 +336,7 @@ public final class GraphRenderer {
 					return;
 				
 				// Hidden edges are not included in the results
-				View<CyEdge> edge = edgeHits.nextEdgeWithNodeExtents(floatBuff1, floatBuff2, nodeBuff);
+				View<CyEdge> edge = edgeHits.next(floatBuff1, floatBuff2, nodeBuff);
 					
 				SnapshotEdgeInfo edgeInfo = netView.getEdgeInfo(edge);
 				final long srcSuid = edgeInfo.getSourceViewSUID();

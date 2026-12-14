@@ -96,12 +96,11 @@ public class DNodeShapeTest {
 		}
 	}
 
-	@SuppressWarnings("unchecked")
 	private static org.cytoscape.graph.render.immed.nodeshape.NodeShape nodeShape(byte type) {
 		try {
-			var f = GraphGraphics.class.getDeclaredField("nodeShapes");
-			f.setAccessible(true);
-			return ((java.util.Map<Byte, org.cytoscape.graph.render.immed.nodeshape.NodeShape>) f.get(null)).get(type);
+			var m = GraphGraphics.class.getDeclaredMethod("nodeShape", byte.class);
+			m.setAccessible(true);
+			return (org.cytoscape.graph.render.immed.nodeshape.NodeShape) m.invoke(null, type);
 		} catch (ReflectiveOperationException e) {
 			throw new AssertionError(e);
 		}

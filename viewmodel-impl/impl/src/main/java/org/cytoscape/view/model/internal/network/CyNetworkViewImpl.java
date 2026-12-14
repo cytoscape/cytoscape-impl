@@ -28,6 +28,7 @@ import org.cytoscape.view.model.internal.base.CyViewBase;
 import org.cytoscape.view.model.internal.base.VPStore;
 import org.cytoscape.view.model.internal.base.ViewLock;
 import org.cytoscape.view.model.internal.network.snapshot.CyNetworkViewSnapshotImpl;
+import org.cytoscape.view.model.internal.network.snapshot.SnapshotCache;
 import org.cytoscape.view.presentation.property.BasicVisualLexicon;
 
 import io.vavr.Tuple2;
@@ -72,6 +73,8 @@ public class CyNetworkViewImpl extends CyViewBase<CyNetwork> implements CyNetwor
 	
 	// minor optimization, true if no node or edge in this network has ever been hidden
 	private boolean isNeverHidden = true;
+	
+	private final SnapshotCache snapshotCache = new SnapshotCache();
 
 	
 	public CyNetworkViewImpl(CyServiceRegistrar registrar, CyNetwork network, VisualLexicon visualLexicon, String rendererId, CyNetworkViewFactoryConfigImpl config) {
@@ -128,6 +131,10 @@ public class CyNetworkViewImpl extends CyViewBase<CyNetwork> implements CyNetwor
 		} finally {
 			netLock.readLock().unlock();
 		}
+	}
+	
+	public SnapshotCache getSnapshotCache() {
+		return snapshotCache;
 	}
 	
 	public boolean isBVL() {

@@ -3,7 +3,7 @@ package org.cytoscape.view.model.internal.network.snapshot;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.cytoscape.model.CyEdge;
 import org.cytoscape.model.CyIdentifiable;
@@ -22,11 +22,9 @@ import org.cytoscape.view.model.internal.network.CyNodeViewImpl;
 import org.cytoscape.view.model.internal.network.VPEdgeStore;
 import org.cytoscape.view.model.internal.network.VPNetworkStore;
 import org.cytoscape.view.model.internal.network.VPNodeStore;
-import org.cytoscape.view.model.internal.network.spacial.SimpleSpacialIndex2DSnapshotImpl;
 import org.cytoscape.view.model.spacial.NetworkSpacialIndex2D;
 import org.cytoscape.view.presentation.property.BasicVisualLexicon;
 
-import io.vavr.collection.HashSet;
 import io.vavr.collection.Map;
 import io.vavr.collection.Set;
 
@@ -51,13 +49,15 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	private final NetworkSpacialIndex2D spacialIndex;
 	private final boolean isBVL;
 	
-	// Store of immutable node/edge objects
-	// MKTODO these objects probably won't change much between snapshots, they don't actually store the VPs,
-	// come up with a strategy to reuse them between snapshots.
-	private final java.util.Map<Long,CyNodeViewSnapshotImpl> snapshotNodeViews = new ConcurrentHashMap<>();
-	private final java.util.Map<Long,CyEdgeViewSnapshotImpl> snapshotEdgeViews = new ConcurrentHashMap<>();
-	
 	private final boolean isNeverHidden;
+	
+	// Built on first use: the nodes, edges and node geometry in arrays (shared with other snapshots through the
+	// view's cache when unchanged), and this snapshot's node and edge views, by position in those arrays.
+	private final SnapshotCache cache;
+	private final Object geometryLock = new Object();
+	private volatile SnapshotGeometry geometry;
+	private AtomicReferenceArray<CyNodeViewSnapshotImpl> snapshotNodeViews;
+	private AtomicReferenceArray<CyEdgeViewSnapshotImpl> snapshotEdgeViews;
 	
 	public CyNetworkViewSnapshotImpl(
 			CyNetworkViewImpl networkView,
@@ -85,8 +85,28 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 		this.netVPs = netVPs;
 		this.isBVL = lexicon instanceof BasicVisualLexicon;
 		this.isNeverHidden = networkView.isNeverHidden();
+		this.cache = networkView.getSnapshotCache();
 		
-		this.spacialIndex = new SimpleSpacialIndex2DSnapshotImpl(this);
+		this.spacialIndex = new SnapshotSpacialIndex2D(this);
+	}
+	
+	SnapshotGeometry geometry() {
+		var g = geometry;
+		if(g == null) {
+			synchronized(geometryLock) {
+				g = geometry;
+				if(g == null) {
+					var topology = SnapshotTopology.get(cache.topology, viewSuidToNode, viewSuidToEdge, adjacentEdgeMap);
+					cache.topology = topology;
+					g = SnapshotGeometry.get(cache.geometry, topology, nodeVPs, isBVL, isNeverHidden);
+					cache.geometry = g;
+					snapshotNodeViews = new AtomicReferenceArray<>(topology.nodeCount());
+					snapshotEdgeViews = new AtomicReferenceArray<>(topology.edgeCount());
+					geometry = g; // published last, after the view arrays
+				}
+			}
+		}
+		return g;
 	}
 	
 	@Override
@@ -98,36 +118,13 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 		return isBVL;
 	}
 	
-	// Tried to optimize visibility checking as much as possible without adding much overhead.
-	
-	private boolean isNodeVisible(Long nodeSuid) {
-		if(!isBVL)
+	/** True if the edge at this position, and both its nodes, are visible. */
+	boolean isEdgeVisible(int edgePos) {
+		if(!isBVL || isNeverHidden)
 			return true;
-		if(isNeverHidden)
-			return true;
-		return Boolean.TRUE.equals(nodeVPs.getVisualProperty(nodeSuid, BasicVisualLexicon.NODE_VISIBLE));
-	}
-	
-	private boolean isNodeVisible(CyNodeViewImpl node) {
-		if(!isBVL)
-			return true;
-		if(isNeverHidden)
-			return true;
-		return node.isVisible();
-	}
-	
-	private boolean isEdgeVisible(CyEdgeViewImpl mutableEdgeView) {
-		if(!isBVL)
-			return true;
-		if(isNeverHidden)
-			return true;
-		if(!mutableEdgeView.isVisible())
-			return false;
-		if(!isNodeVisible(mutableEdgeView.getSourceSuid()))
-			return false;
-		if(!isNodeVisible(mutableEdgeView.getTargetSuid()))
-			return false;
-		return true;
+		var g = geometry();
+		var t = g.topology;
+		return t.edges[edgePos].isVisible() && g.isVisible(t.edgeSource[edgePos]) && g.isVisible(t.edgeTarget[edgePos]);
 	}
 	
 
@@ -140,26 +137,54 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	}
 	
 	/**
-	 * Returns null if the node is not visible.
+	 * Returns the view of the node at this position in the topology, or null if the node is not visible.
 	 */
-	protected CyNodeViewSnapshotImpl getSnapshotNodeView(CyNodeViewImpl mutableNodeView) {
-		Long suid = mutableNodeView.getSUID();
-		var view = snapshotNodeViews.get(suid);
-		if(view == null && isNodeVisible(mutableNodeView)) {
-			view = new CyNodeViewSnapshotImpl(this, mutableNodeView);
-			snapshotNodeViews.put(suid, view);
+	CyNodeViewSnapshotImpl getNodeViewAt(int pos) {
+		var g = geometry();
+		if(!g.isVisible(pos))
+			return null;
+		var views = snapshotNodeViews;
+		var view = views.get(pos);
+		if(view == null) {
+			view = new CyNodeViewSnapshotImpl(this, g.topology.nodes[pos], g.x[pos], g.y[pos], g.w[pos], g.h[pos]);
+			var existing = views.compareAndExchange(pos, null, view);
+			if(existing != null)
+				view = existing; // another thread made it first; keep one view per node
 		}
 		return view;
 	}
 	
-	protected CyEdgeViewSnapshotImpl getSnapshotEdgeView(CyEdgeViewImpl mutableEdgeView) {
-		Long suid = mutableEdgeView.getSUID();
-		var view = snapshotEdgeViews.get(suid);
-		if(view == null && isEdgeVisible(mutableEdgeView)) {
-			view = new CyEdgeViewSnapshotImpl(this, mutableEdgeView);
-			snapshotEdgeViews.put(suid, view);
+	/**
+	 * Returns the view of the edge at this position in the topology, or null if it or one of its nodes is not visible.
+	 */
+	CyEdgeViewSnapshotImpl getEdgeViewAt(int pos) {
+		return isEdgeVisible(pos) ? edgeViewAt(pos) : null;
+	}
+	
+	/**
+	 * Returns the view of the edge at this position without checking visibility, for edges a query already found
+	 * visible. Edge visibility is read from the live view, so checking it again could drop an edge hidden since.
+	 */
+	CyEdgeViewSnapshotImpl edgeViewAt(int pos) {
+		var views = snapshotEdgeViews;
+		var view = views.get(pos);
+		if(view == null) {
+			view = new CyEdgeViewSnapshotImpl(this, geometry().topology.edges[pos]);
+			var existing = views.compareAndExchange(pos, null, view);
+			if(existing != null)
+				view = existing;
 		}
 		return view;
+	}
+	
+	private CyNodeViewSnapshotImpl getNodeViewByViewSuid(long suid) {
+		int pos = geometry().topology.nodeIndex.get(suid);
+		return pos < 0 ? null : getNodeViewAt(pos);
+	}
+	
+	private CyEdgeViewSnapshotImpl getEdgeViewByViewSuid(long suid) {
+		int pos = geometry().topology.edgeIndex.get(suid);
+		return pos < 0 ? null : getEdgeViewAt(pos);
 	}
 	
 	
@@ -196,25 +221,23 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	@Override
 	public View<CyNode> getNodeView(CyNode node) {
 		CyNodeViewImpl view = dataSuidToNode.getOrElse(node.getSUID(), null);
-		return view == null ? null : getSnapshotNodeView(view);
+		return view == null ? null : getNodeViewByViewSuid(view.getSUID());
 	}
 
 	@Override
 	public View<CyEdge> getEdgeView(CyEdge edge) {
 		CyEdgeViewImpl view = dataSuidToEdge.getOrElse(edge.getSUID(), null);
-		return view == null ? null : getSnapshotEdgeView(view);
+		return view == null ? null : getEdgeViewByViewSuid(view.getSUID());
 	}
 	
 	@Override
 	public CyNodeViewSnapshotImpl getNodeView(long suid) {
-		CyNodeViewImpl view = viewSuidToNode.getOrElse(suid, null);
-		return view == null ? null : getSnapshotNodeView(view);
+		return getNodeViewByViewSuid(suid);
 	}
 	
 	@Override
 	public CyEdgeViewSnapshotImpl getEdgeView(long suid) {
-		CyEdgeViewImpl view = viewSuidToEdge.getOrElse(suid, null);
-		return view == null ? null : getSnapshotEdgeView(view);
+		return getEdgeViewByViewSuid(suid);
 	}
 	
 	@Override
@@ -229,20 +252,10 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	
 	@Override
 	public List<View<CyNode>> getNodeViews() {
-		List<View<CyNode>> nodeViews = new ArrayList<>(viewSuidToNode.size());
-		for(CyNodeViewImpl view : viewSuidToNode.values()) {
-			CyNodeViewSnapshotImpl nv = getSnapshotNodeView(view);
-			if(nv != null) {
-				nodeViews.add(nv);
-			}
-		}
-		return nodeViews;
-	}
-	
-	public List<CyNodeViewSnapshotImpl> getSnapshotNodeViews() {
-		List<CyNodeViewSnapshotImpl> nodeViews = new ArrayList<>(viewSuidToNode.size());
-		for(CyNodeViewImpl view : viewSuidToNode.values()) {
-			CyNodeViewSnapshotImpl nv = getSnapshotNodeView(view);
+		int n = geometry().topology.nodeCount();
+		List<View<CyNode>> nodeViews = new ArrayList<>(n);
+		for(int i = 0; i < n; i++) {
+			var nv = getNodeViewAt(i);
 			if(nv != null) {
 				nodeViews.add(nv);
 			}
@@ -252,9 +265,10 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	
 	@Override
 	public Collection<View<CyEdge>> getEdgeViews() {
-		List<View<CyEdge>> edgeViews = new ArrayList<>(viewSuidToEdge.size());
-		for(CyEdgeViewImpl view : viewSuidToEdge.values()) {
-			CyEdgeViewSnapshotImpl ev = getSnapshotEdgeView(view);
+		int m = geometry().topology.edgeCount();
+		List<View<CyEdge>> edgeViews = new ArrayList<>(m);
+		for(int i = 0; i < m; i++) {
+			var ev = getEdgeViewAt(i);
 			if(ev != null) {
 				edgeViews.add(ev);
 			}
@@ -271,10 +285,6 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 		return list;
 	}
 
-	public Double getNodeZ(Long nodeViewSuid) {
-		return nodeVPs.getVisualProperty(nodeViewSuid, BasicVisualLexicon.NODE_Z_LOCATION);
-	}
-	
 	public Double getEdgeZ(Long edgeViewSuid) {
 		return edgeVPs.getVisualProperty(edgeViewSuid, BasicVisualLexicon.EDGE_Z_ORDER);
 	}
@@ -309,9 +319,14 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	
 	@Override
 	public Iterable<View<CyEdge>> getAdjacentEdgeIterable(long nodeSuid) {
-		List<View<CyEdge>> result = new ArrayList<>();
-		for(CyEdgeViewImpl edgeViewImpl : adjacentEdgeMap.getOrElse(nodeSuid,HashSet.empty())) {
-			CyEdgeViewSnapshotImpl ev = getSnapshotEdgeView(edgeViewImpl);
+		var t = geometry().topology;
+		int pos = t.nodeIndex.get(nodeSuid);
+		if(pos < 0)
+			return List.of();
+		int start = t.adjStart[pos], end = t.adjStart[pos + 1];
+		List<View<CyEdge>> result = new ArrayList<>(end - start);
+		for(int k = start; k < end; k++) {
+			var ev = getEdgeViewAt(t.adjEdge[k]);
 			if(ev != null) {
 				result.add(ev);
 			}

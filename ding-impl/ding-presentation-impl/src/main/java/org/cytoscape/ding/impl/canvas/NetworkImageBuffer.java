@@ -16,9 +16,22 @@ public class NetworkImageBuffer implements ImageGraphicsProvider {
 	
 	private NetworkTransform transform;
 	private BufferedImage image;
+	private final int imageType;
 	
+	/**
+	 * Creates a buffer with straight (non-premultiplied) alpha, safe to hand to ImageIO or other code outside the renderer.
+	 */
 	public NetworkImageBuffer(NetworkTransform transform) {
+		this(transform, BufferedImage.TYPE_INT_ARGB);
+	}
+	
+	/**
+	 * @param imageType a BufferedImage type with alpha. TYPE_INT_ARGB_PRE is faster for buffers that are only
+	 * drawn onto other images, because Java2D composites premultiplied pixels without converting them.
+	 */
+	public NetworkImageBuffer(NetworkTransform transform, int imageType) {
 		this.transform = transform;
+		this.imageType = imageType;
 		transform.addTransformChangeListener(this::updateImage);
 		updateImage();
 	}
@@ -32,6 +45,10 @@ public class NetworkImageBuffer implements ImageGraphicsProvider {
 		}
 	}
 	
+	public int getImageType() {
+		return imageType;
+	}
+	
 	@Override
 	public NetworkTransform getTransform() {
 		return transform;
@@ -40,7 +57,7 @@ public class NetworkImageBuffer implements ImageGraphicsProvider {
 	@Override
 	public synchronized BufferedImage getImage() {
 		if(image == null) {
-			image  = new BufferedImage(transform.getPixelWidth(), transform.getPixelHeight(), BufferedImage.TYPE_INT_ARGB);
+			image  = new BufferedImage(transform.getPixelWidth(), transform.getPixelHeight(), imageType);
 		}
 		return image;
 	}

@@ -19,6 +19,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.cytoscape.ding.impl.canvas.GraphicsProvider;
 import org.cytoscape.ding.impl.canvas.NetworkTransform;
@@ -149,11 +150,20 @@ public final class GraphGraphics {
 	};
 		
 	// Mapping from node to its border stroke object.
-	private static final Map<Float,Stroke> borderStrokes = new HashMap<>();
-	private static final Map<Byte,NodeShape> nodeShapes;
-	private static final Map<ArrowShape, Arrow> arrows;
-	static {		
-		nodeShapes = new HashMap<>();
+	private static final Map<Float,Stroke> borderStrokes = new ConcurrentHashMap<>();
+	
+	/**
+	 * Node shape objects reuse mutable geometry, so each thread gets its own set. Layers are painted on
+	 * different threads (and the picker runs on the EDT) and would otherwise corrupt each other's shapes.
+	 */
+	private static final ThreadLocal<Map<Byte,NodeShape>> nodeShapes = ThreadLocal.withInitial(GraphGraphics::createNodeShapes);
+	/** Coordinates of custom shapes from defineCustomNodeShape(), instantiated per thread on first use. */
+	private static final Map<Byte,double[]> customNodeShapeCoords = new ConcurrentHashMap<>();
+	/** Like node shapes, some arrows reuse mutable geometry (DiscArrow's cap), so each thread gets its own set. */
+	private static final ThreadLocal<Map<ArrowShape, Arrow>> arrowsByThread = ThreadLocal.withInitial(GraphGraphics::createArrows);
+	
+	private static Map<Byte,NodeShape> createNodeShapes() {
+		Map<Byte,NodeShape> nodeShapes = new HashMap<>();
 		nodeShapes.put(SHAPE_RECTANGLE, new RectangleNodeShape()); 
 		nodeShapes.put(SHAPE_ELLIPSE, new EllipseNodeShape()); 
 		nodeShapes.put(SHAPE_ROUNDED_RECTANGLE, new RoundedRectangleNodeShape()); 
@@ -173,8 +183,24 @@ public final class GraphGraphics {
 		nodeShapes.put(SHAPE_ROUND_OCTAGON, new PolygonNodeShape(SHAPE_ROUND_OCTAGON, PolygonNodeShape.OCTAGON_POINTS, true));
 		nodeShapes.put(SHAPE_TAG, new PolygonNodeShape(SHAPE_TAG, PolygonNodeShape.TAG_POINTS, false));
 		nodeShapes.put(SHAPE_ROUND_TAG, new PolygonNodeShape(SHAPE_ROUND_TAG, PolygonNodeShape.TAG_POINTS, true));
-
-		arrows = new HashMap<>();
+		return nodeShapes;
+	}
+	
+	private static NodeShape nodeShape(byte type) {
+		var shapes = nodeShapes.get();
+		var ns = shapes.get(type);
+		if(ns == null) {
+			var coords = customNodeShapeCoords.get(type);
+			if(coords != null) {
+				ns = new LegacyCustomNodeShape(coords, type);
+				shapes.put(type, ns);
+			}
+		}
+		return ns;
+	}
+	
+	private static Map<ArrowShape, Arrow> createArrows() {
+		Map<ArrowShape, Arrow> arrows = new HashMap<>();
 		arrows.put(ArrowShapeVisualProperty.NONE, new NoArrow());
 		arrows.put(ArrowShapeVisualProperty.DELTA, new DeltaArrow());
 		arrows.put(ArrowShapeVisualProperty.CIRCLE, new DiscArrow());
@@ -202,6 +228,7 @@ public final class GraphGraphics {
 		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_LEFT, new MimArrow(MimArrow.Type.BRANCHING_LEFT));
 		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_RIGHT, new MimArrow(MimArrow.Type.BRANCHING_RIGHT));
 		arrows.put(ArrowShapeVisualProperty.MIM_TRANSCRIPTION_TRANSLATION, new MimArrow(MimArrow.Type.TRANSCRIPTION_TRANSLATION));
+		return arrows;
 	}
 
 
@@ -249,7 +276,7 @@ public final class GraphGraphics {
 		}
 
 		m_g2d = graphicsProvider.getGraphics(clear);
-		m_gMinimal = graphicsProvider.getGraphics(clear);
+		m_gMinimal = graphicsProvider.getGraphics(false); // both draw on the same buffer, it only needs clearing once
 
 		setRenderingHints(m_g2d);
 		setRenderingHintsMinimal(m_gMinimal);
@@ -621,7 +648,7 @@ public final class GraphGraphics {
 			throw new IllegalStateException( "too many custom node shapes are already defined");
 
 		m_lastCustomShapeType++;
-		nodeShapes.put(nextCustomShapeType, new LegacyCustomNodeShape(polyCoords,nextCustomShapeType));
+		customNodeShapeCoords.put(nextCustomShapeType, polyCoords);
 
 		return nextCustomShapeType;
 	}
@@ -658,7 +685,7 @@ public final class GraphGraphics {
 		if ( !customNodeShapeExists(customShape) )
 			return null;
 
-		LegacyCustomNodeShape ns = (LegacyCustomNodeShape)(nodeShapes.get(customShape));
+		LegacyCustomNodeShape ns = (LegacyCustomNodeShape)(nodeShape(customShape));
 		return ns.getCoords();
 	}
 
@@ -680,14 +707,12 @@ public final class GraphGraphics {
 					"a custom node shape is already defined in this GraphGraphics");
 		}
 
-		for (Map.Entry<Byte, NodeShape> entry : grafx.nodeShapes.entrySet()) {
-			nodeShapes.put(entry.getKey(), entry.getValue());
-			m_lastCustomShapeType++;
-		}
+		// custom shape definitions are shared by all instances, only the counter is per instance
+		m_lastCustomShapeType = grafx.m_lastCustomShapeType;
 	}
 
 	private static Shape getShape(byte nodeShape, float xMin, float yMin, float xMax, float yMax) {
-		NodeShape ns = nodeShapes.get(nodeShape);
+		NodeShape ns = nodeShape(nodeShape);
 		return ns == null ? null : ns.getShape(xMin, yMin, xMax, yMax);
 	}
 
@@ -699,7 +724,10 @@ public final class GraphGraphics {
 	public static Map<Byte, Shape> getNodeShapes() {
 		final Map<Byte, Shape> shapeMap = new HashMap<>();
 
-		for ( NodeShape ns : nodeShapes.values() ) {
+		for (byte type : customNodeShapeCoords.keySet())
+			nodeShape(type); // instantiate custom shapes for this thread
+		
+		for ( NodeShape ns : nodeShapes.get().values() ) {
 			final Shape shape = ns.getShape(0f, 0f, DEF_SHAPE_SIZE, DEF_SHAPE_SIZE);
 			shapeMap.put(ns.getType(), new GeneralPath( shape ));
 		}
@@ -713,6 +741,7 @@ public final class GraphGraphics {
 	public static Map<ArrowShape, Shape> getArrowShapes() {
 		final Map<ArrowShape, Shape> shapeMap = new HashMap<>();
 
+		var arrows = arrowsByThread.get();
 		for (final ArrowShape key : arrows.keySet())
 			shapeMap.put(key, arrows.get(key).getArrowShape());
 
@@ -1087,7 +1116,7 @@ public final class GraphGraphics {
 			throw new IllegalArgumentException("edgeThickness < 0");
 		}
 
-		if ( !arrows.containsKey( arrow0Type ) )
+		if ( !arrowsByThread.get().containsKey( arrow0Type ) )
 			throw new IllegalArgumentException("arrow0Type is not recognized");
 
 		if ( arrow0Type != ArrowShapeVisualProperty.NONE )
@@ -1095,7 +1124,7 @@ public final class GraphGraphics {
 				throw new IllegalArgumentException(
 						"arrow size must be at least as large as edge thickness");
 
-		if ( !arrows.containsKey( arrow1Type ) )
+		if ( !arrowsByThread.get().containsKey( arrow1Type ) )
 			throw new IllegalArgumentException("arrow1Type is not recognized");
 
 		if ( arrow1Type != ArrowShapeVisualProperty.NONE )
@@ -1338,7 +1367,7 @@ public final class GraphGraphics {
 	 * specified. 
 	 */
 	private final Shape computeUntransformedArrow(final ArrowShape arrowType) {
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? null : a.getArrowShape();
 	}
 
@@ -1348,7 +1377,7 @@ public final class GraphGraphics {
 	 * only if a cap is necessary for the arrow type specified. 
 	 */
 	private final Shape computeUntransformedArrowCap(final ArrowShape arrowType, final double ratio) {
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? null : a.getCapShape(ratio);
 	}
 
@@ -1356,7 +1385,7 @@ public final class GraphGraphics {
 	 * 
 	 */
 	private final static double getT(final ArrowShape arrowType) { 
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? 0.125 : a.getTOffset();
 	}
 
@@ -1572,7 +1601,7 @@ public final class GraphGraphics {
 	 */
 	public static final boolean computeEdgeIntersection(byte nodeShape, float xMin, float yMin, float xMax,
 			float yMax, float offset, float ptX, float ptY, float[] returnVal) {
-		NodeShape ns = nodeShapes.get(nodeShape);
+		NodeShape ns = nodeShape(nodeShape);
 		return ns == null ? false : ns.computeEdgeIntersection(xMin, yMin, xMax, yMax, ptX, ptY, returnVal);
 	}
 
