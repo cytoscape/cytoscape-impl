@@ -92,7 +92,10 @@ final class VirtualColumn implements VirtualColumnInfo {
 	}
 
 	private CyRow getSourceRow(final Object targetKey) {
-		final Object joinKey = targetTable.getValue(targetKey, targetJoinColumn.getName());
+		// Reading the primary key column returns the key itself, so skip the lookup for that (common) case.
+		final Object joinKey = targetJoinColumn.isPrimaryKey()
+				? targetKey
+				: targetTable.getValue(targetKey, targetJoinColumn.getName());
 		if (joinKey == null)
 			return null;
 		return sourceTable.getRow(joinKey);
