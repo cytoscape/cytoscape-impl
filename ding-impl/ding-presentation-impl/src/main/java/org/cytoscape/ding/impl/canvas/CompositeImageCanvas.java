@@ -16,11 +16,6 @@ import java.awt.image.BufferedImage;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import org.cytoscape.ding.debug.DebugRootProgressMonitor;
 import org.cytoscape.ding.impl.DRenderingEngine;
@@ -91,20 +86,6 @@ public class CompositeImageCanvas {
 	 * while the frame thread paints the other layers. Set -Dding.parallelLayers=false to paint sequentially.
 	 */
 	public static final boolean PARALLEL_LAYERS = Boolean.parseBoolean(System.getProperty("ding.parallelLayers", "true"));
-	
-	private static final ExecutorService layerExecutor = createLayerExecutor();
-	
-	private static ExecutorService createLayerExecutor() {
-		int threads = Math.max(1, Runtime.getRuntime().availableProcessors());
-		var count = new AtomicInteger();
-		var executor = new ThreadPoolExecutor(threads, threads, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> {
-			var thread = new Thread(r, "ding-layer-painter-" + count.incrementAndGet());
-			thread.setDaemon(true);
-			return thread;
-		});
-		executor.allowCoreThreadTimeOut(true);
-		return executor;
-	}
 	
 	private static ImageGraphicsProvider newBuffer(NetworkTransform transform) {
 		return new NetworkImageBuffer(transform, BUFFER_IMAGE_TYPE);
@@ -284,7 +265,7 @@ public class CompositeImageCanvas {
 		boolean paintEdges = renderEdgeCanvas(params.update) && !params.isPan;
 		CompletableFuture<Image> edgeFuture = null;
 		if(paintEdges && PARALLEL_LAYERS) {
-			edgeFuture = CompletableFuture.supplyAsync(() -> edgeCanvas.paintAndGet(pms[1], flags).getImage(), layerExecutor);
+			edgeFuture = CompletableFuture.supplyAsync(() -> edgeCanvas.paintAndGet(pms[1], flags).getImage(), PaintExecutors.LAYERS);
 		}
 		
 		Image composite;

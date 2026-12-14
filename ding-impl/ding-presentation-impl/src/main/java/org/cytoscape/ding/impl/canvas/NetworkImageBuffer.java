@@ -45,6 +45,10 @@ public class NetworkImageBuffer implements ImageGraphicsProvider {
 		}
 	}
 	
+	public int getImageType() {
+		return imageType;
+	}
+	
 	@Override
 	public NetworkTransform getTransform() {
 		return transform;

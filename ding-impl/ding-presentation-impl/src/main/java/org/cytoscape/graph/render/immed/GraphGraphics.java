@@ -159,7 +159,8 @@ public final class GraphGraphics {
 	private static final ThreadLocal<Map<Byte,NodeShape>> nodeShapes = ThreadLocal.withInitial(GraphGraphics::createNodeShapes);
 	/** Coordinates of custom shapes from defineCustomNodeShape(), instantiated per thread on first use. */
 	private static final Map<Byte,double[]> customNodeShapeCoords = new ConcurrentHashMap<>();
-	private static final Map<ArrowShape, Arrow> arrows;
+	/** Like node shapes, some arrows reuse mutable geometry (DiscArrow's cap), so each thread gets its own set. */
+	private static final ThreadLocal<Map<ArrowShape, Arrow>> arrowsByThread = ThreadLocal.withInitial(GraphGraphics::createArrows);
 	
 	private static Map<Byte,NodeShape> createNodeShapes() {
 		Map<Byte,NodeShape> nodeShapes = new HashMap<>();
@@ -198,8 +199,8 @@ public final class GraphGraphics {
 		return ns;
 	}
 	
-	static {
-		arrows = new HashMap<>();
+	private static Map<ArrowShape, Arrow> createArrows() {
+		Map<ArrowShape, Arrow> arrows = new HashMap<>();
 		arrows.put(ArrowShapeVisualProperty.NONE, new NoArrow());
 		arrows.put(ArrowShapeVisualProperty.DELTA, new DeltaArrow());
 		arrows.put(ArrowShapeVisualProperty.CIRCLE, new DiscArrow());
@@ -227,6 +228,7 @@ public final class GraphGraphics {
 		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_LEFT, new MimArrow(MimArrow.Type.BRANCHING_LEFT));
 		arrows.put(ArrowShapeVisualProperty.MIM_BRANCHING_RIGHT, new MimArrow(MimArrow.Type.BRANCHING_RIGHT));
 		arrows.put(ArrowShapeVisualProperty.MIM_TRANSCRIPTION_TRANSLATION, new MimArrow(MimArrow.Type.TRANSCRIPTION_TRANSLATION));
+		return arrows;
 	}
 
 
@@ -739,6 +741,7 @@ public final class GraphGraphics {
 	public static Map<ArrowShape, Shape> getArrowShapes() {
 		final Map<ArrowShape, Shape> shapeMap = new HashMap<>();
 
+		var arrows = arrowsByThread.get();
 		for (final ArrowShape key : arrows.keySet())
 			shapeMap.put(key, arrows.get(key).getArrowShape());
 
@@ -1113,7 +1116,7 @@ public final class GraphGraphics {
 			throw new IllegalArgumentException("edgeThickness < 0");
 		}
 
-		if ( !arrows.containsKey( arrow0Type ) )
+		if ( !arrowsByThread.get().containsKey( arrow0Type ) )
 			throw new IllegalArgumentException("arrow0Type is not recognized");
 
 		if ( arrow0Type != ArrowShapeVisualProperty.NONE )
@@ -1121,7 +1124,7 @@ public final class GraphGraphics {
 				throw new IllegalArgumentException(
 						"arrow size must be at least as large as edge thickness");
 
-		if ( !arrows.containsKey( arrow1Type ) )
+		if ( !arrowsByThread.get().containsKey( arrow1Type ) )
 			throw new IllegalArgumentException("arrow1Type is not recognized");
 
 		if ( arrow1Type != ArrowShapeVisualProperty.NONE )
@@ -1364,7 +1367,7 @@ public final class GraphGraphics {
 	 * specified. 
 	 */
 	private final Shape computeUntransformedArrow(final ArrowShape arrowType) {
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? null : a.getArrowShape();
 	}
 
@@ -1374,7 +1377,7 @@ public final class GraphGraphics {
 	 * only if a cap is necessary for the arrow type specified. 
 	 */
 	private final Shape computeUntransformedArrowCap(final ArrowShape arrowType, final double ratio) {
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? null : a.getCapShape(ratio);
 	}
 
@@ -1382,7 +1385,7 @@ public final class GraphGraphics {
 	 * 
 	 */
 	private final static double getT(final ArrowShape arrowType) { 
-		Arrow a = arrows.get(arrowType);
+		Arrow a = arrowsByThread.get().get(arrowType);
 		return a == null ? 0.125 : a.getTOffset();
 	}
 

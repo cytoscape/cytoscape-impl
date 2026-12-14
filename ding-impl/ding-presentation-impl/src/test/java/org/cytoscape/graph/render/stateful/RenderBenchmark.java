@@ -19,8 +19,6 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.Locale;
 import java.util.Random;
 
@@ -32,6 +30,7 @@ import org.cytoscape.ding.impl.DRenderingEngine.UpdateType;
 import org.cytoscape.ding.impl.canvas.CompositeImageCanvas;
 import org.cytoscape.ding.impl.canvas.NetworkImageBuffer;
 import org.cytoscape.ding.impl.canvas.NetworkTransform;
+import org.cytoscape.ding.impl.canvas.PaintExecutors;
 import org.cytoscape.ding.impl.work.NoOutputProgressMonitor;
 import org.cytoscape.graph.render.immed.GraphGraphics;
 import org.cytoscape.model.CyEdge;
@@ -60,13 +59,14 @@ import org.mockito.Mockito;
  * java -Xmx8g -Djava.awt.headless=true -cp target/test-classes:target/classes:$(cat target/test-classpath.txt) \
  *     org.cytoscape.graph.render.stateful.RenderBenchmark
  * </pre>
- * Optional: -Dding.benchmark.iterations=N (default 7), -Dding.benchmark.scenarios=name,name
+ * Optional: -Dding.benchmark.iterations=N (default 7), -Dding.benchmark.scenarios=name,name,
+ * -Dding.benchmark.width=W -Dding.benchmark.height=H (default 1600x1000)
  * Results are printed and written to target/render-benchmark.txt.
  */
 public class RenderBenchmark {
 
-	private static final int WIDTH = 1600;
-	private static final int HEIGHT = 1000;
+	private static final int WIDTH = Integer.getInteger("ding.benchmark.width", 1600);
+	private static final int HEIGHT = Integer.getInteger("ding.benchmark.height", 1000);
 	private static final int WARMUP = 3;
 	private static final long SEED = 42;
 
@@ -97,7 +97,11 @@ public class RenderBenchmark {
 		new Scenario("labels-2k-hidpi",  2_000, 2, true,  true,  true,  2.0, 1.0),
 		new Scenario("detail-20k",      20_000, 2, true,  false, true,  1.0, 1.0),
 		new Scenario("detail-20k-zoom", 20_000, 2, true,  false, true,  1.0, 4.0),
-		new Scenario("coarse-100k",    100_000, 2, false, false, false, 1.0, 1.0)
+		new Scenario("coarse-100k",    100_000, 2, false, false, false, 1.0, 1.0),
+		// Mid-size network like the Yeast Gene Interactions sample (4k nodes, 28k edges): low detail is what the
+		// fast canvas draws while panning, zooming and dragging nodes.
+		new Scenario("yeast-fast",       4_000, 7, false, false, false, 1.0, 1.0),
+		new Scenario("yeast-detail",     4_000, 7, true,  false, true,  1.0, 1.0)
 	);
 
 	/** LOD that forces the requested detail level regardless of element count. */
@@ -120,12 +124,6 @@ public class RenderBenchmark {
 		@Override public double getNestedNetworkImageScaleFactor() { return 1.0; }
 	}
 
-	private static final ExecutorService layerExecutor = Executors.newSingleThreadExecutor(r -> {
-		var thread = new Thread(r, "benchmark-layer-painter");
-		thread.setDaemon(true);
-		return thread;
-	});
-
 	public static void main(String[] args) throws IOException {
 		new RenderBenchmark().benchmark();
 		System.exit(0); // DRenderingEngine-free, but Swing/AWT may leave non-daemon threads behind
@@ -144,9 +142,9 @@ public class RenderBenchmark {
 		List<String> selected = only == null || only.isBlank() ? null : Arrays.asList(only.split(","));
 
 		var out = new StringBuilder();
-		out.append(String.format(Locale.ROOT, "Ding render benchmark  %dx%d  iterations=%d  cores=%d  java=%s  bufferImageType=%d%n",
+		out.append(String.format(Locale.ROOT, "Ding render benchmark  %dx%d  iterations=%d  cores=%d  java=%s  bufferImageType=%d  edgeSlices=%d%n",
 				WIDTH, HEIGHT, iterations, Runtime.getRuntime().availableProcessors(), System.getProperty("java.version"),
-				CompositeImageCanvas.BUFFER_IMAGE_TYPE));
+				CompositeImageCanvas.BUFFER_IMAGE_TYPE, PaintExecutors.EDGE_SLICE_COUNT));
 		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s%n",
 				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame", "parFrame"));
 		System.out.print(out);
@@ -192,12 +190,23 @@ public class RenderBenchmark {
 		var nodeBuffer = new NetworkImageBuffer(transform, imageType);
 		var composite = new NetworkImageBuffer(transform, imageType);
 		var edgeGrafx = new GraphGraphics(edgeBuffer);
+		// Extra buffers for the edge slices of the parallel frame, as EdgeCanvas creates them.
+		int sliceCount = PaintExecutors.EDGE_SLICE_COUNT;
+		var sliceBuffers = new NetworkImageBuffer[sliceCount];
+		var slices = new GraphGraphics[sliceCount];
+		sliceBuffers[0] = edgeBuffer;
+		slices[0] = edgeGrafx;
+		for (int k = 1; k < sliceCount; k++) {
+			sliceBuffers[k] = new NetworkImageBuffer(transform, imageType);
+			slices[k] = new GraphGraphics(sliceBuffers[k]);
+		}
 		var nodeGrafx = new GraphGraphics(nodeBuffer);
 
 		long[] tNodeQ = new long[iterations], tEdgeQ = new long[iterations], tEdges = new long[iterations],
 				tNodes = new long[iterations], tComp = new long[iterations], tFrame = new long[iterations],
 				tParFrame = new long[iterations];
-		int mismatchedFrames = 0;
+		int maxPixelDiff = 0;
+		int[] slicesUsed = new int[1];
 
 		for (int i = -WARMUP; i < iterations; i++) {
 			// A fresh snapshot has an empty query cache, as after any model change.
@@ -238,14 +247,21 @@ public class RenderBenchmark {
 			}
 			
 			// Same frame with the edge layer (including its query) painted on a worker thread while this
-			// thread paints nodes, as CompositeImageCanvas does when PARALLEL_LAYERS is on.
+			// thread paints nodes, as CompositeImageCanvas does when PARALLEL_LAYERS is on, and the edge layer
+			// split across slices as EdgeCanvas does.
 			CyNetworkViewSnapshot parSnapshot = view.createSnapshot();
 			long p0 = System.nanoTime();
 			RenderDetailFlags parFlags = RenderDetailFlags.create(parSnapshot, transform, lod, UpdateType.ALL_FULL);
 			var edgeTask = CompletableFuture.runAsync(() -> {
 				edgeGrafx.update(parFlags, true);
-				GraphRenderer.renderEdges(new NoOutputProgressMonitor(), edgeGrafx, parSnapshot, parFlags, nodeDetails, edgeDetails, labelCache);
-			}, layerExecutor);
+				int n = GraphRenderer.renderEdgesSliced(new NoOutputProgressMonitor(), slices, PaintExecutors.EDGE_SLICES,
+						parSnapshot, parFlags, nodeDetails, edgeDetails, labelCache);
+				Graphics2D eg = (Graphics2D) edgeBuffer.getImage().getGraphics();
+				for (int k = 1; k < n; k++)
+					eg.drawImage(sliceBuffers[k].getImage(), 0, 0, null);
+				eg.dispose();
+				slicesUsed[0] = n;
+			}, PaintExecutors.LAYERS);
 			nodeGrafx.update(parFlags, true);
 			GraphRenderer.renderNodes(new NoOutputProgressMonitor(), nodeGrafx, parSnapshot, parFlags, nodeDetails, Collections.emptySet(), labelCache);
 			edgeTask.join();
@@ -259,14 +275,13 @@ public class RenderBenchmark {
 			long p1 = System.nanoTime();
 			if (i >= 0)
 				tParFrame[i] = p1 - p0;
-			if (!Arrays.equals(seqPixels, pixels(parComp)))
-				mismatchedFrames++;
+			maxPixelDiff = Math.max(maxPixelDiff, maxChannelDiff(seqPixels, pixels(parComp)));
 		}
 
 		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s%n",
 				s.name, network.getNodeCount(), network.getEdgeCount(),
 				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParFrame))
-				+ (mismatchedFrames == 0 ? "" : String.format(Locale.ROOT, "  WARNING: %d parallel frames differ from the sequential frame%n", mismatchedFrames));
+				+ String.format(Locale.ROOT, "%18s edge slices=%d, max channel difference from the sequential frame=%d%n", "", slicesUsed[0], maxPixelDiff);
 	}
 
 	/** Nodes on a jittered grid; each node links to a few nearby nodes, like a laid-out network. */
@@ -329,6 +344,19 @@ public class RenderBenchmark {
 	private static int[] pixels(Image image) {
 		var buffered = (java.awt.image.BufferedImage) image;
 		return buffered.getRGB(0, 0, buffered.getWidth(), buffered.getHeight(), null, 0, buffered.getWidth());
+	}
+
+	/** Largest difference in any colour channel of any pixel. Compositing edge slices can round differently. */
+	private static int maxChannelDiff(int[] a, int[] b) {
+		int max = 0;
+		for (int i = 0; i < a.length; i++) {
+			int x = a[i], y = b[i];
+			if (x == y)
+				continue;
+			for (int shift = 0; shift < 32; shift += 8)
+				max = Math.max(max, Math.abs(((x >>> shift) & 0xff) - ((y >>> shift) & 0xff)));
+		}
+		return max;
 	}
 
 	private static String ms(long[] nanos) {

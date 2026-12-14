@@ -42,6 +42,21 @@ public class GraphRendererTest extends TestCase {
 	}
 
 	// normal without anchors
+	public void testSliceCount() {
+		long fourK = 3800L * 2000;
+		long small = 1600L * 1000;
+		// low detail edges on a large window are cheaper to draw than an extra buffer (Yeast Gene Interactions while panning)
+		assertEquals(1, GraphRenderer.sliceCount(4, 28_000, false, fourK));
+		// the same edges at full detail are worth splitting
+		assertEquals(4, GraphRenderer.sliceCount(4, 28_000, true, fourK));
+		// never more than allowed, or than there are edges
+		assertEquals(4, GraphRenderer.sliceCount(4, 200_000, false, small));
+		assertEquals(2, GraphRenderer.sliceCount(8, 2, true, 1));
+		// nothing to split
+		assertEquals(1, GraphRenderer.sliceCount(1, 100_000, true, small));
+		assertEquals(1, GraphRenderer.sliceCount(4, 0, true, small));
+	}
+
 	public void testComputeEdgeEndpoints_1() {
 		float[] srcNodeExtents = {10.0f,10.0f,20.0f,20.0f};
 		float[] trgNodeExtents = {110.0f,110.0f,120.0f,120.0f};
