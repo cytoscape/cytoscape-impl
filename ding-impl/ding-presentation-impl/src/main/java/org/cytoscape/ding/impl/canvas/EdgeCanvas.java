@@ -13,11 +13,12 @@ public class EdgeCanvas<GP extends GraphicsProvider> extends DingCanvas<GP> {
 	private final GraphGraphics graphGraphics;
 
 	/**
-	 * When painting into an image buffer the edges can be split across several buffers and cores,
-	 * slices[0] is graphGraphics, the others draw into their own buffers. Created on first use.
+	 * When painting into an image buffer the edges can be split across several buffers and cores.
+	 * Slice 0 is graphGraphics; each other slice draws into its own buffer, made the first time a frame uses
+	 * that slice. A slice is stored only once its buffer exists, so a failed allocation is retried next frame.
 	 */
-	private GraphGraphics[] slices;
-	private NetworkImageBuffer[] sliceBuffers;
+	private final GraphGraphics[] slices = new GraphGraphics[Math.max(1, PaintExecutors.EDGE_SLICE_COUNT)];
+	private final NetworkImageBuffer[] sliceBuffers = new NetworkImageBuffer[slices.length];
 
 	public EdgeCanvas(GP graphics, DRenderingEngine re) {
 		super(graphics);
@@ -40,9 +41,8 @@ public class EdgeCanvas<GP extends GraphicsProvider> extends DingCanvas<GP> {
 		graphGraphics.update(flags, true);
 
 		if(PaintExecutors.EDGE_SLICE_COUNT > 1 && graphicsProvider instanceof NetworkImageBuffer buffer) {
-			var slices = getSlices(buffer);
-			int n = GraphRenderer.renderEdgesSliced(pm, slices, PaintExecutors.EDGE_SLICES, netViewSnapshot,
-					flags, nodeDetails, edgeDetails, labelProvider);
+			int n = GraphRenderer.renderEdgesSliced(pm, slices.length, i -> getSlice(buffer, i), PaintExecutors.EDGE_SLICES,
+					netViewSnapshot, flags, nodeDetails, edgeDetails, labelProvider);
 			if(n > 1) {
 				var compositor = new LayerCompositor();
 				for(int i = 1; i < n; i++) {
@@ -55,19 +55,17 @@ public class EdgeCanvas<GP extends GraphicsProvider> extends DingCanvas<GP> {
 		}
 	}
 
-	private GraphGraphics[] getSlices(NetworkImageBuffer buffer) {
-		if(slices == null) {
-			int n = PaintExecutors.EDGE_SLICE_COUNT;
-			slices = new GraphGraphics[n];
-			sliceBuffers = new NetworkImageBuffer[n];
-			slices[0] = graphGraphics;
-			sliceBuffers[0] = buffer;
-			for(int i = 1; i < n; i++) {
-				sliceBuffers[i] = new NetworkImageBuffer(buffer.getTransform(), buffer.getImageType());
-				slices[i] = new GraphGraphics(sliceBuffers[i]);
-			}
+	/** Called on the painting thread, before any slice is handed to another thread. */
+	private GraphGraphics getSlice(NetworkImageBuffer buffer, int i) {
+		if(i == 0)
+			return graphGraphics;
+		if(slices[i] == null) {
+			var sliceBuffer = new NetworkImageBuffer(buffer.getTransform(), buffer.getImageType());
+			var slice = new GraphGraphics(sliceBuffer);
+			sliceBuffers[i] = sliceBuffer;
+			slices[i] = slice;
 		}
-		return slices;
+		return slices[i];
 	}
 
 }

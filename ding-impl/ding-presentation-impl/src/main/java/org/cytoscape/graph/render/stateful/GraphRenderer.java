@@ -45,6 +45,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.IntFunction;
 
 import org.cytoscape.ding.impl.work.DiscreteProgressMonitor;
 import org.cytoscape.ding.impl.work.ProgressMonitor;
@@ -160,22 +161,39 @@ public final class GraphRenderer {
 	public static int renderEdgesSliced(ProgressMonitor pm, GraphGraphics[] slices, Executor executor,
 			CyNetworkViewSnapshot netView, RenderDetailFlags flags, NodeDetails nodeDetails, EdgeDetails edgeDetails,
 			LabelInfoProvider labelInfoProvider) {
+		return renderEdgesSliced(pm, slices.length, i -> slices[i], executor, netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+	}
+	
+	/**
+	 * Draws the edges split into up to maxSlices slices, slice i into sliceGraphics.apply(i), which is called on
+	 * this thread and only for the slices used. Slice 0 is drawn on this thread, the others on the executor.
+	 * Returns the number of slices used; the caller composites slices 1 to n-1 over slice 0, in order.
+	 */
+	public static int renderEdgesSliced(ProgressMonitor pm, int maxSlices, IntFunction<GraphGraphics> sliceGraphics,
+			Executor executor, CyNetworkViewSnapshot netView, RenderDetailFlags flags, NodeDetails nodeDetails,
+			EdgeDetails edgeDetails, LabelInfoProvider labelInfoProvider) {
 		
 		if(flags.renderEdges() == RenderEdges.NONE) {
 			return 1;
 		}
-		var edgeHits = queryEdges(pm, slices[0], netView, flags);
+		var first = sliceGraphics.apply(0);
+		var edgeHits = queryEdges(pm, first, netView, flags);
 		if(edgeHits == null) // cancelled
 			return 1;
 		
 		int edgeCount = edgeHits.size();
-		var transform = slices[0].getTransform();
+		var transform = first.getTransform();
 		long pixels = (long) transform.getPixelWidth() * transform.getPixelHeight();
-		int n = sliceCount(slices.length, edgeCount, flags.has(LOD_HIGH_DETAIL), pixels);
+		int n = sliceCount(maxSlices, edgeCount, flags.has(LOD_HIGH_DETAIL), pixels);
 		if(n <= 1) {
-			renderEdges(pm, slices[0], edgeSource(edgeHits), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+			renderEdges(pm, first, edgeSource(edgeHits), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
 			return 1;
 		}
+		
+		// Every slice is made before any is submitted, so a failed allocation leaves nothing running.
+		GraphGraphics[] slices = new GraphGraphics[n];
+		for(int i = 0; i < n; i++)
+			slices[i] = i == 0 ? first : sliceGraphics.apply(i);
 		
 		@SuppressWarnings("unchecked")
 		View<CyNode>[] nodeBuff = new View[2];
@@ -193,33 +211,42 @@ public final class GraphRenderer {
 		
 		@SuppressWarnings("unchecked")
 		CompletableFuture<Void>[] futures = new CompletableFuture[n];
-		for(int i = 1; i < n; i++) {
-			final int slice = i;
-			final int from = (int)((long)count * i / n);
-			final int to   = (int)((long)count * (i + 1) / n);
-			futures[i] = CompletableFuture.runAsync(() -> {
-				slices[slice].update(flags, true);
-				renderEdges(pms[slice], slices[slice], edgeSource(hits, from, to), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
-			}, executor);
-		}
-		
-		RuntimeException error = null;
+		Throwable error = null;
 		try {
+			for(int i = 1; i < n; i++) {
+				final int slice = i;
+				final int from = (int)((long)count * i / n);
+				final int to   = (int)((long)count * (i + 1) / n);
+				futures[i] = CompletableFuture.runAsync(() -> {
+					slices[slice].update(flags, true);
+					renderEdges(pms[slice], slices[slice], edgeSource(hits, from, to), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
+				}, executor);
+			}
 			renderEdges(pms[0], slices[0], edgeSource(hits, 0, (int)((long)count / n)), netView, flags, nodeDetails, edgeDetails, labelInfoProvider);
-		} catch(RuntimeException e) {
-			error = e;
+		} catch(Throwable t) { // Errors too: the slices below must still be waited for
+			error = t;
 		}
-		// Always wait for every slice, the buffers must not be used while other threads still draw into them.
+		// Always wait for every slice that was submitted, the buffers must not be used while other threads
+		// still draw into them. The first failure is the one rethrown.
 		for(int i = 1; i < n; i++) {
+			if(futures[i] == null)
+				continue;
 			try {
 				futures[i].join();
 			} catch(CompletionException e) {
 				if(error == null)
-					error = e.getCause() instanceof RuntimeException re ? re : e;
+					error = e.getCause() != null ? e.getCause() : e;
+			} catch(RuntimeException e) { // cancelled
+				if(error == null)
+					error = e;
 			}
 		}
+		if(error instanceof RuntimeException re)
+			throw re;
+		if(error instanceof Error err)
+			throw err;
 		if(error != null)
-			throw error;
+			throw new CompletionException(error);
 		return n;
 	}
 	

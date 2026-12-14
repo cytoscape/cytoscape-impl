@@ -45,6 +45,22 @@ public class LayerCompositorTest {
 		assertArrayEquals(single.getRGB(0, 0, w, h, null, 0, w), banded.getRGB(0, 0, w, h, null, 0, w));
 	}
 
+	/** A transparent fill replaces the previous frame instead of drawing nothing over it. */
+	@Test
+	public void testTransparentFillClearsReusedImage() {
+		int w = 300, h = 400;
+		var dest = randomLayer(w, h, 3); // the previous frame
+		var executor = Executors.newFixedThreadPool(4);
+		try {
+			new LayerCompositor().add(new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE))
+					.composite(dest, new Color(0, 0, 0, 0), executor);
+		} finally {
+			executor.shutdown();
+		}
+		for(int argb : dest.getRGB(0, 0, w, h, null, 0, w))
+			assertEquals(0, argb >>> 24);
+	}
+
 	private static BufferedImage randomLayer(int w, int h, long seed) {
 		var rnd = new Random(seed);
 		var image = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
