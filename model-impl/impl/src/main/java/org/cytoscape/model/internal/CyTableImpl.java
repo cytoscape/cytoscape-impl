@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.equations.Equation;
@@ -540,9 +541,16 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		if (row != null)
 			return row;
 
-		row = new InternalRow(key);
-		rows.put(key, row);
-		rowList.add(row);
+		// Create the row under the lock, so threads asking for a new row at the same time get the same one.
+		synchronized (lock) {
+			row = rows.get(key);
+			if (row != null)
+				return row;
+
+			row = new InternalRow(key);
+			rows.put(key, row);
+			rowList.add(row);
+		}
 
 		if (fireEvents)
 			eventHelper.addEventPayload((CyTable) this, (Object) key, RowsCreatedEvent.class);
@@ -564,10 +572,10 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		if (suid == null)
 			throw new NullPointerException("key is null");
 
-		if (!types.get(normalizeColumnName(primaryKey)).getType().isAssignableFrom(suid.getClass()))
+		final Class<?> keyType = types.get(normalizeColumnName(primaryKey)).getType();
+		if (!keyType.isAssignableFrom(suid.getClass()))
 			throw new IllegalArgumentException("key of type " + suid.getClass()
-							   + " and not the expected: "
-							   + types.get(normalizeColumnName(primaryKey)).getType().getName());
+							   + " and not the expected: " + keyType.getName());
 	}
 
 	@Override
@@ -636,13 +644,14 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		// First check if the column type is List. We cannot call setListX() inside the synchronized block, 
 		// that can lead  to deadlock when setListX() calls fireVirtualColumnRowSetEvent().
 		final boolean isList;
+		final String normalizedColName;
 		synchronized(lock) {
-			String normalizedColName = normalizeColumnName(columnName);
-			if (types.get(normalizedColName) == null)
+			normalizedColName = normalizeColumnName(columnName);
+			final CyColumn column = types.get(normalizedColName);
+			if (column == null)
 				throw new IllegalArgumentException("column: '" + columnName + "' does not yet exist.");
 
-			Class<?> columnType = types.get(normalizedColName).getType();
-			isList = columnType == List.class;
+			isList = column.getType() == List.class;
 		}
 		if(isList) {
 			setListX(key, columnName, value);
@@ -655,11 +664,11 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		boolean changed = true;
 		
 		synchronized(lock) {
-			final String normalizedColName = normalizeColumnName(columnName);
-			if (types.get(normalizedColName) == null)
+			final CyColumn column = types.get(normalizedColName); // may have been deleted since the check above
+			if (column == null)
 				throw new IllegalArgumentException("column: '" + columnName + "' does not yet exist.");
 
-			final Class<?> columnType = types.get(normalizedColName).getType();
+			final Class<?> columnType = column.getType();
 			if (!(value instanceof Equation))
 				checkType(value);
 
@@ -837,14 +846,13 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 	Object getValueOrEquation(final Object key, final String columnName) {
 		synchronized (lock) {
 			final String normalizedColName = normalizeColumnName(columnName);
-			return getValueOrEquation(key, columnName, virtualColumnMap.get(normalizedColName));
+			return getValueOrEquation(key, normalizedColName, virtualColumnMap.get(normalizedColName));
 		}
 	}
 
-	private final Object getValueOrEquation(final Object key, final String columnName, final VirtualColumn virtColumn) {
+	/** Takes the column name already normalized, so callers that have it don't normalize it again. */
+	private final Object getValueOrEquation(final Object key, final String normalizedColName, final VirtualColumn virtColumn) {
 		synchronized (lock) {
-			final String normalizedColName = normalizeColumnName(columnName);
-			
 			if (primaryKey.equalsIgnoreCase(normalizedColName))
 				return key;
 	
@@ -882,7 +890,7 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 	private final Object getValue(final Object key, final String columnName, final Class<?> type) {
 		final String normalizedColName = normalizeColumnName(columnName);
 		final VirtualColumn virtColumn = virtualColumnMap.get(normalizedColName);
-		final Object vl = getValueOrEquation(key, columnName, virtColumn);
+		final Object vl = getValueOrEquation(key, normalizedColName, virtColumn);
 		if (virtColumn != null && vl == null)
 			return virtColumn.getValue(key);
 
@@ -942,7 +950,7 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 			lastInternalError = null;
 	
 			final VirtualColumn virtColumn = virtualColumnMap.get(normalizedColName);
-			final Object vl = getValueOrEquation(key, columnName, virtColumn);
+			final Object vl = getValueOrEquation(key, normalizedColName, virtColumn);
 			if (virtColumn != null && vl == null)
 				return (List<T>)virtColumn.getListValue(key);
 	
@@ -1193,12 +1201,35 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		return changed;
 	}
 	
-	private final class InternalRow implements CyRow {
+	/**
+	 * A row that can hold the facade row wrapping it, so a facade table can find its wrapper without a map lookup.
+	 * The first facade to claim the slot keeps it; any other facade over the same row falls back to its own map.
+	 */
+	interface FacadeSlot {
+		CyRow getFacadeRow();
+		boolean claimFacadeRow(CyRow facadeRow);
+	}
+	
+	private static final AtomicReferenceFieldUpdater<InternalRow, CyRow> FACADE_ROW =
+			AtomicReferenceFieldUpdater.newUpdater(InternalRow.class, CyRow.class, "facadeRow");
+	
+	private final class InternalRow implements CyRow, FacadeSlot {
 		private final Object key;
 		private final Long suid = SUIDFactory.getNextSUID();
+		private volatile CyRow facadeRow;
 
 		InternalRow(final Object key) {
 			this.key = key;
+		}
+		
+		@Override
+		public CyRow getFacadeRow() {
+			return facadeRow;
+		}
+		
+		@Override
+		public boolean claimFacadeRow(CyRow row) {
+			return FACADE_ROW.compareAndSet(this, null, row);
 		}
 		
 		@Override
