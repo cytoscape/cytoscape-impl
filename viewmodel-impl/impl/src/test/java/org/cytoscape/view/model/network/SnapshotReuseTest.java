@@ -4,13 +4,27 @@ import static org.cytoscape.view.model.network.NetworkViewTestUtils.*;
 import static org.cytoscape.view.presentation.property.BasicVisualLexicon.*;
 import static org.junit.Assert.*;
 
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import java.util.List;
 import java.util.Map;
 
 import org.cytoscape.model.CyEdge;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.NetworkTestSupport;
+import org.cytoscape.event.CyEventHelper;
+import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.view.model.CyNetworkViewSnapshot;
+import org.cytoscape.view.model.VisualLexicon;
+import org.cytoscape.view.model.VisualProperty;
+import org.cytoscape.view.model.spacial.EdgeSpacialIndex2DEnumerator;
+import org.cytoscape.view.model.internal.network.CyNetworkViewFactoryProviderImpl;
+import org.cytoscape.view.presentation.property.BasicVisualLexicon;
+import org.cytoscape.view.presentation.property.NullVisualProperty;
+import org.cytoscape.view.model.NullDataType;
 import org.cytoscape.view.model.View;
 import org.cytoscape.view.model.internal.network.CyNetworkViewImpl;
 import org.junit.Test;
@@ -275,5 +289,62 @@ public class SnapshotReuseTest {
 		assertEquals(-2f, extents(older, nv)[0], 0);
 		nv.setVisualProperty(NODE_X_LOCATION, 600.0);
 		assertMatchesLiveViews(networkView, networkView.createSnapshot());
+	}
+
+	@Test
+	public void testNonBasicLexiconQueriesSortByZ() {
+		// A lexicon that is not a BasicVisualLexicon: queries ignore position and size but still sort by z.
+		VisualProperty<NullDataType> rootVp = new NullVisualProperty("ROOT", "root");
+		VisualLexicon lexicon = mock(VisualLexicon.class, delegatesTo(new BasicVisualLexicon(rootVp)));
+		CyServiceRegistrar registrar = mock(CyServiceRegistrar.class);
+		when(registrar.getService(CyEventHelper.class)).thenReturn(mock(CyEventHelper.class));
+		var provider = new CyNetworkViewFactoryProviderImpl(registrar);
+		var factory = provider.createNetworkViewFactory(lexicon, "test", provider.createConfig(lexicon));
+
+		CyNetwork network = networkSupport.getNetwork();
+		CyNode n1 = network.addNode();
+		CyNode n2 = network.addNode();
+		CyNetworkViewImpl networkView = (CyNetworkViewImpl) factory.createNetworkView(network);
+		View<CyNode> nv1 = networkView.getNodeView(n1);
+		View<CyNode> nv2 = networkView.getNodeView(n2);
+		nv1.setVisualProperty(NODE_Z_LOCATION, 10.0);
+		nv2.setVisualProperty(NODE_Z_LOCATION, -10.0);
+
+		List<Long> order = enumToList(networkView.createSnapshot().getSpacialIndex2D().queryAll());
+		assertEquals(List.of(nv2.getSUID(), nv1.getSUID()), order);
+
+		// And the other way round, so the order can't come from the topology alone.
+		nv1.setVisualProperty(NODE_Z_LOCATION, -10.0);
+		nv2.setVisualProperty(NODE_Z_LOCATION, 10.0);
+		order = enumToList(networkView.createSnapshot().getSpacialIndex2D().queryAll());
+		assertEquals(List.of(nv1.getSUID(), nv2.getSUID()), order);
+	}
+
+	@Test
+	public void testEdgeHiddenAfterQueryStillEnumerated() {
+		CyNetwork network = networkSupport.getNetwork();
+		CyNode n1 = network.addNode();
+		CyNode n2 = network.addNode();
+		CyNode n3 = network.addNode();
+		CyEdge e1 = network.addEdge(n1, n2, false);
+		network.addEdge(n2, n3, false);
+		CyNetworkViewImpl networkView = createNetworkView(network);
+		setGeometry(networkView.getNodeView(n1), 0, 0, 2, 2, 0);
+		setGeometry(networkView.getNodeView(n2), 10, 0, 2, 2, 0);
+		setGeometry(networkView.getNodeView(n3), 20, 0, 2, 2, 0);
+		networkView.getNodeView(n3).setVisualProperty(NODE_VISIBLE, false); // so the view is no longer never-hidden
+		networkView.getNodeView(n3).setVisualProperty(NODE_VISIBLE, true);
+
+		CyNetworkViewSnapshot snapshot = networkView.createSnapshot();
+		EdgeSpacialIndex2DEnumerator edges = snapshot.getSpacialIndex2D().queryAllEdges(null);
+		assertEquals(2, edges.size());
+		// Edge visibility is read from the live view: hiding an edge after the query must not make it come back null.
+		networkView.getEdgeView(e1).setVisualProperty(EDGE_VISIBLE, false);
+		int count = 0;
+		while (edges.hasNext()) {
+			assertNotNull(edges.nextEdge());
+			count++;
+		}
+		assertEquals(2, count);
 	}
 }

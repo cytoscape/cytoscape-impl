@@ -158,8 +158,14 @@ public class CyNetworkViewSnapshotImpl extends CyViewSnapshotBase<CyNetwork> imp
 	 * Returns the view of the edge at this position in the topology, or null if it or one of its nodes is not visible.
 	 */
 	CyEdgeViewSnapshotImpl getEdgeViewAt(int pos) {
-		if(!isEdgeVisible(pos))
-			return null;
+		return isEdgeVisible(pos) ? edgeViewAt(pos) : null;
+	}
+	
+	/**
+	 * Returns the view of the edge at this position without checking visibility, for edges a query already found
+	 * visible. Edge visibility is read from the live view, so checking it again could drop an edge hidden since.
+	 */
+	CyEdgeViewSnapshotImpl edgeViewAt(int pos) {
 		var views = snapshotEdgeViews;
 		var view = views.get(pos);
 		if(view == null) {

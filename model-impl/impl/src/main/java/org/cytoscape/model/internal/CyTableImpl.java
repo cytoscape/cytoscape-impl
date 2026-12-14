@@ -1,5 +1,6 @@
 package org.cytoscape.model.internal;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -1204,19 +1205,22 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 	/**
 	 * A row that can hold the facade row wrapping it, so a facade table can find its wrapper without a map lookup.
 	 * The first facade to claim the slot keeps it; any other facade over the same row falls back to its own map.
+	 * The slot holds the facade row weakly: the facade owns its rows, so keeping this table must not keep a
+	 * discarded facade, or the network behind it, alive. Once the facade row is collected, the slot can be claimed again.
 	 */
 	interface FacadeSlot {
 		CyRow getFacadeRow();
 		boolean claimFacadeRow(CyRow facadeRow);
 	}
 	
-	private static final AtomicReferenceFieldUpdater<InternalRow, CyRow> FACADE_ROW =
-			AtomicReferenceFieldUpdater.newUpdater(InternalRow.class, CyRow.class, "facadeRow");
+	@SuppressWarnings("rawtypes")
+	private static final AtomicReferenceFieldUpdater<InternalRow, WeakReference> FACADE_ROW =
+			AtomicReferenceFieldUpdater.newUpdater(InternalRow.class, WeakReference.class, "facadeRow");
 	
 	private final class InternalRow implements CyRow, FacadeSlot {
 		private final Object key;
 		private final Long suid = SUIDFactory.getNextSUID();
-		private volatile CyRow facadeRow;
+		private volatile WeakReference<CyRow> facadeRow;
 
 		InternalRow(final Object key) {
 			this.key = key;
@@ -1224,12 +1228,16 @@ public final class CyTableImpl implements CyTable, TableAddedListener {
 		
 		@Override
 		public CyRow getFacadeRow() {
-			return facadeRow;
+			WeakReference<CyRow> ref = facadeRow;
+			return ref == null ? null : ref.get();
 		}
 		
 		@Override
 		public boolean claimFacadeRow(CyRow row) {
-			return FACADE_ROW.compareAndSet(this, null, row);
+			WeakReference<CyRow> ref = facadeRow;
+			if (ref != null && ref.get() != null)
+				return false;
+			return FACADE_ROW.compareAndSet(this, ref, new WeakReference<>(row));
 		}
 		
 		@Override

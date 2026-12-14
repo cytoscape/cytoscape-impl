@@ -163,13 +163,14 @@ public abstract class AbstractTableFacade implements CyTable {
 				if (held instanceof RowFacade facade && facade.table == this)
 					return held;
 				
+				// The map owns the facade row; the slot only refers to it weakly, so it is just a shortcut.
 				CyRow ret = facadeRows.get(actualRow);
 				if (ret == null) {
 					ret = new RowFacade(actualRow, this);
-					if (held == null && slot.claimFacadeRow(ret))
-						return ret;
-					facadeRows.put(actualRow, ret); // another facade holds the slot
+					facadeRows.put(actualRow, ret);
 				}
+				if (held == null)
+					slot.claimFacadeRow(ret);
 				return ret;
 			}
 		}

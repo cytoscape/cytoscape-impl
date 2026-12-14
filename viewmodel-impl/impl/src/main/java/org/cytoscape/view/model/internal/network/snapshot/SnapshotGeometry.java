@@ -92,21 +92,20 @@ final class SnapshotGeometry {
 	}
 
 	private void read(int i, Double zDefault) {
-		if (!isBVL) {
-			z[i] = zDefault;
-			return;
-		}
 		Long suid = topology.nodes[i].getSUID();
 		// The three maps are looked up once per node, then each property in them.
 		var direct = nodeVPs.getDirectLocksMap(suid);
 		var locks = nodeVPs.getAllLocksMap(suid);
 		var values = nodeVPs.getVisualPropertiesMap(suid);
+		// Queries sort by z in any lexicon; position and size only count with BasicVisualLexicon.
+		Object zValue = get(direct, locks, values, NODE_Z_LOCATION);
+		z[i] = zValue instanceof Number num ? num.doubleValue() : zDefault;
+		if (!isBVL)
+			return;
 		x[i] = number(get(direct, locks, values, NODE_X_LOCATION));
 		y[i] = number(get(direct, locks, values, NODE_Y_LOCATION));
 		w[i] = number(get(direct, locks, values, NODE_WIDTH));
 		h[i] = number(get(direct, locks, values, NODE_HEIGHT));
-		Object zValue = get(direct, locks, values, NODE_Z_LOCATION);
-		z[i] = zValue instanceof Number num ? num.doubleValue() : zDefault;
 		if (visible != null)
 			visible[i] = !Boolean.FALSE.equals(get(direct, locks, values, NODE_VISIBLE));
 	}

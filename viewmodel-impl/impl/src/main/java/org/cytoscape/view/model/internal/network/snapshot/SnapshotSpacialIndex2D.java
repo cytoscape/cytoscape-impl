@@ -349,7 +349,7 @@ public class SnapshotSpacialIndex2D implements NetworkSpacialIndex2D {
 
 		@Override
 		public View<CyEdge> nextEdge() {
-			return snapshot.getEdgeViewAt(edges[next++]);
+			return snapshot.edgeViewAt(edges[next++]);
 		}
 
 		@Override
@@ -363,7 +363,7 @@ public class SnapshotSpacialIndex2D implements NetworkSpacialIndex2D {
 				nodes[0] = snapshot.getNodeViewAt(source);
 				nodes[1] = snapshot.getNodeViewAt(target);
 			}
-			return snapshot.getEdgeViewAt(edge);
+			return snapshot.edgeViewAt(edge);
 		}
 	}
 }
