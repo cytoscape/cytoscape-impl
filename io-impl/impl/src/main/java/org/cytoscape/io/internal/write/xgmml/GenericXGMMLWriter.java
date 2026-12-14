@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -111,6 +112,8 @@ public class GenericXGMMLWriter extends AbstractTask implements CyWriter {
     protected final UnrecognizedVisualPropertyManager unrecognizedVisualPropertyMgr;
     private final GroupUtil groupUtil;
     private VisualLexicon visualLexicon;
+    private final Map<VisualProperty<?>, Collection<VisualProperty<?>>> descendantsCache = new HashMap<>();
+    private final Map<VisualProperty<?>, String[]> graphicsKeyCache = new HashMap<>();
     protected CyServiceRegistrar serviceRegistrar;
 
     protected final Map<CyNode, CyNode> writtenNodeMap = new WeakHashMap<>();
@@ -527,7 +530,7 @@ public class GenericXGMMLWriter extends AbstractTask implements CyWriter {
             root = BasicVisualLexicon.NETWORK;
         
         final VisualLexicon visualLexicon = getVisualLexicon();
-        final Collection<VisualProperty<?>> visualProperties = visualLexicon.getAllDescendants(root);
+        final Collection<VisualProperty<?>> visualProperties = getAllDescendants(root);
         final List<VisualProperty<?>> attProperties = new ArrayList<VisualProperty<?>>(); // To be written as att tags
         final List<VisualProperty<?>> lockedProperties = new ArrayList<VisualProperty<?>>();
         final Set<String> writtenKeys = new HashSet<String>();
@@ -538,25 +541,47 @@ public class GenericXGMMLWriter extends AbstractTask implements CyWriter {
             if (root == BasicVisualLexicon.NETWORK && vp.getTargetDataType() != CyNetwork.class)
                 continue;
             
+            final boolean locked = groupLockedProperties && view.isDirectlyLocked(vp);
+            
+            // Use XGMML graphics attribute names for some visual properties
+            final String[] keys = getGraphicsKey(vp);
+            
+            if (!locked) {
+                // If not a bypass, write only leaf nodes
+                final VisualLexiconNode node = visualLexicon.getVisualLexiconNode(vp);
+
+                if (!node.getChildren().isEmpty())
+                    continue;
+                
+                // Skip, before reading its value, a property that would not be written anyway.
+                // (Session view files keep only x, y and z of a node, so this skips most of them.)
+                if (keys != null && keys.length > 0) {
+                    boolean anyKeyToWrite = false;
+                    
+                    for (String k : keys) {
+                        if (!writtenKeys.contains(k) && !ignoreGraphicsAttribute(element, k)) {
+                            anyKeyToWrite = true;
+                            break;
+                        }
+                    }
+                    
+                    if (!anyKeyToWrite)
+                        continue;
+                } else if (ignoreGraphicsAttribute(element, vp.getIdString())) {
+                    continue;
+                }
+            }
+            
             // It doesn't have to write the property if the value is null
             Object value = view.getVisualProperty(vp);
             
             if (value == null)
                 continue;
             
-            if (groupLockedProperties && view.isDirectlyLocked(vp)) {
+            if (locked) {
                 lockedProperties.add(vp);
                 continue;
-            } else {
-                // If not a bypass, write only leaf nodes
-                final VisualLexiconNode node = visualLexicon.getVisualLexiconNode(vp);
-
-                if (!node.getChildren().isEmpty())
-                    continue;
             }
-            
-            // Use XGMML graphics attribute names for some visual properties
-            final String[] keys = getGraphicsKey(vp);
             
             if (keys != null && keys.length > 0) {
                 // XGMML graphics attributes...
@@ -688,6 +713,10 @@ public class GenericXGMMLWriter extends AbstractTask implements CyWriter {
     }
     
     private String[] getGraphicsKey(VisualProperty<?> vp) {
+        return graphicsKeyCache.computeIfAbsent(vp, GenericXGMMLWriter::findGraphicsKey);
+    }
+    
+    private static String[] findGraphicsKey(VisualProperty<?> vp) {
         //Nodes
         if (vp.equals(BasicVisualLexicon.NODE_X_LOCATION)) return new String[]{"x"};
         if (vp.equals(BasicVisualLexicon.NODE_Y_LOCATION)) return new String[]{"y"};
@@ -880,6 +909,14 @@ public class GenericXGMMLWriter extends AbstractTask implements CyWriter {
         writer.write(line);
     }
     
+    /**
+     * The lexicon builds a new set on every call to {@link VisualLexicon#getAllDescendants(VisualProperty)},
+     * and this writer asks once per node and edge, so keep one per root for the life of the writer.
+     */
+    protected Collection<VisualProperty<?>> getAllDescendants(VisualProperty<?> root) {
+        return descendantsCache.computeIfAbsent(root, vp -> getVisualLexicon().getAllDescendants(vp));
+    }
+
     protected VisualLexicon getVisualLexicon() {
     	if (visualLexicon == null)
     		visualLexicon = serviceRegistrar.getService(RenderingEngineManager.class).getDefaultVisualLexicon();

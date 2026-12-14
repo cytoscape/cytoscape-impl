@@ -100,11 +100,15 @@ public class SessionXGMMLNetworkViewWriter extends GenericXGMMLWriter {
 	@Override
 	protected boolean ignoreGraphicsAttribute(final CyIdentifiable element, String attName) {
     	// Only those visual properties that belong to the view (not a visual style) should be saved in the XGMML file.
-    	boolean b = ((element instanceof CyNode) && !attName.matches("x|y|z"));
-		b = b || (element instanceof CyEdge);
-		b = b || ((element instanceof CyNetwork) && attName.matches(BasicVisualLexicon.NETWORK_BACKGROUND_PAINT.getIdString()));
+		// Plain comparisons: String.matches() compiled a new Pattern for every visual property of every node.
+		if (element instanceof CyNode)
+			return !(attName.equals("x") || attName.equals("y") || attName.equals("z"));
+		if (element instanceof CyEdge)
+			return true;
+		if (element instanceof CyNetwork)
+			return attName.equals(BasicVisualLexicon.NETWORK_BACKGROUND_PAINT.getIdString());
 		
-		return b;
+		return false;
 	}
 	
 	/**
@@ -138,7 +142,7 @@ public class SessionXGMMLNetworkViewWriter extends GenericXGMMLWriter {
 	private void writeEdgeView(CyNetwork network, View<CyEdge> view) throws IOException {
 		// It is not necessary to write edges that have no locked visual properties
 		boolean hasLockedVisualProps = false;
-		Collection<VisualProperty<?>> visualProperties = getVisualLexicon().getAllDescendants(BasicVisualLexicon.EDGE);
+		Collection<VisualProperty<?>> visualProperties = getAllDescendants(BasicVisualLexicon.EDGE);
 		
 		for (VisualProperty<?> vp : visualProperties) {
 			if (view.isDirectlyLocked(vp)) {
