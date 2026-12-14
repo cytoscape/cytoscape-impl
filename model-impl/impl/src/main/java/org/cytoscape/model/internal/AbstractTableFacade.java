@@ -151,6 +151,29 @@ public abstract class AbstractTableFacade implements CyTable {
 	}
 
 	private final CyRow getFacadeRow(final CyRow actualRow) {
+		// Fast path: the actual row holds the facade row of the first facade that asked for it.
+		if (actualRow instanceof CyTableImpl.FacadeSlot slot) {
+			CyRow held = slot.getFacadeRow();
+			if (held instanceof RowFacade facade && facade.table == this)
+				return held;
+			
+			synchronized (lock) {
+				// Check again under the lock, so two threads of this facade can't create different facade rows.
+				held = slot.getFacadeRow();
+				if (held instanceof RowFacade facade && facade.table == this)
+					return held;
+				
+				CyRow ret = facadeRows.get(actualRow);
+				if (ret == null) {
+					ret = new RowFacade(actualRow, this);
+					if (held == null && slot.claimFacadeRow(ret))
+						return ret;
+					facadeRows.put(actualRow, ret); // another facade holds the slot
+				}
+				return ret;
+			}
+		}
+		
 		synchronized (lock) {
 			CyRow ret = facadeRows.get(actualRow);
 			
