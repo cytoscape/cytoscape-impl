@@ -28,11 +28,19 @@ public class VPStore {
 	private final Class<?> type;
 	private Map<Object,Set<Long>> tracked = HashMap.empty();
 	
+	// Records which views had a watched visual property changed (see isWatched), shared with snapshots.
+	private final VPChangeLog changeLog;   // null in snapshots
+	private final VPChangeLog snapshotLog; // null in the live store
+	private final long snapshotLogEnd;     // length of the log when this snapshot was taken
+	
 	
 	public VPStore(Class<?> type, VisualLexicon visualLexicon, VPStoreViewConfig config) {
 		this.type = type;
 		this.visualLexicon = visualLexicon;
 		this.config = config == null ? new NullViewConfigImpl() : config;
+		this.changeLog = new VPChangeLog();
+		this.snapshotLog = null;
+		this.snapshotLogEnd = 0;
 	}
 	
 	protected VPStore(VPStore other) {
@@ -44,6 +52,11 @@ public class VPStore {
 		this.defaultValues = other.defaultValues;
 		this.tracked = other.tracked;
 		this.config = other.config;
+		// Snapshots are taken under the view's read lock and changes made under its write lock, so the log
+		// can't grow between copying the maps and reading its length.
+		this.changeLog = null;
+		this.snapshotLog = other.changeLog;
+		this.snapshotLogEnd = other.changeLog == null ? 0 : other.changeLog.end();
 	}
 
 	public VPStore createSnapshot() {
@@ -52,6 +65,44 @@ public class VPStore {
 	
 	public VPStoreViewConfig getConfig() {
 		return config;
+	}
+
+	/**
+	 * True if both stores hold the same values. The maps are persistent and replaced on every change, so
+	 * the same map objects mean nothing was changed in between.
+	 */
+	public boolean sameValues(VPStore other) {
+		return other != null
+			&& visualProperties == other.visualProperties
+			&& allLocks == other.allLocks
+			&& directLocks == other.directLocks
+			&& defaultValues == other.defaultValues;
+	}
+	
+	/** True if both stores have the same default values. */
+	public boolean sameDefaults(VPStore other) {
+		return other != null && defaultValues == other.defaultValues;
+	}
+	
+	/**
+	 * For two snapshots of the same store, the SUIDs of the views that had a watched visual property changed
+	 * after the older one was taken and before this one was (possibly with repeats). Null if that isn't known,
+	 * or if there are more than max.
+	 */
+	public long[] watchedChangesSince(VPStore older, int max) {
+		if(older == null || snapshotLog == null || older.snapshotLog != snapshotLog)
+			return null;
+		return snapshotLog.between(older.snapshotLogEnd, snapshotLogEnd, max);
+	}
+	
+	/** Visual properties whose changes are recorded for watchedChangesSince. None by default. */
+	protected boolean isWatched(VisualProperty<?> vp) {
+		return false;
+	}
+	
+	private void noteChange(Long suid, VisualProperty<?> vp) {
+		if(changeLog != null && isWatched(vp))
+			changeLog.add(suid);
 	}
 	
 	public Map<VisualProperty<?>,Object> getVisualPropertiesMap(Long suid) {
@@ -112,6 +163,7 @@ public class VPStore {
 		var prevValue = getVisualPropertiesMap(suid).getOrElse(vp, null);
 		if(!Objects.equals(prevValue, value)) {
 			visualProperties = put(visualProperties, suid, vp, value);
+			noteChange(suid, vp);
 			updateTrackedVP(suid, vp);
 			return true;
 		}
@@ -160,6 +212,7 @@ public class VPStore {
 		
 		changed[0] |= isChanged(directLocks, suid, parentVP, value);
 		directLocks = put(directLocks, suid, parentVP, value);
+		noteChange(suid, parentVP);
 		
 		changed[0] |= isChanged(allLocks, suid, parentVP, value);
 		allLocks = put(allLocks, suid, parentVP, value);
@@ -173,6 +226,7 @@ public class VPStore {
 			if(!isDirectlyLocked(suid, vp) && parentVP.getClass() == vp.getClass()) { // Preventing ClassCastExceptions
 				changed[0] |= isChanged(allLocks, suid, vp, value);
 				allLocks = put(allLocks, suid, vp, value);
+				noteChange(suid, vp);
 				updateTrackedVP(suid, vp);
 			}
 		});

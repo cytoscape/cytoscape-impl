@@ -2,10 +2,8 @@ package org.cytoscape.view.model.internal.network.snapshot;
 
 import org.cytoscape.model.CyNode;
 import org.cytoscape.view.model.SnapshotNodeInfo;
-import org.cytoscape.view.model.VisualProperty;
 import org.cytoscape.view.model.internal.base.VPStore;
 import org.cytoscape.view.model.internal.network.CyNodeViewImpl;
-import org.cytoscape.view.presentation.property.BasicVisualLexicon;
 
 public class CyNodeViewSnapshotImpl extends CyViewSnapshotBase<CyNode> implements SnapshotNodeInfo {
 
@@ -17,28 +15,15 @@ public class CyNodeViewSnapshotImpl extends CyViewSnapshotBase<CyNode> implement
 	public final double w;
 	public final double h;
 	
-	public CyNodeViewSnapshotImpl(CyNetworkViewSnapshotImpl parent, CyNodeViewImpl view) {
+	/** Position and size come from the snapshot's geometry, so they are the snapshot's values, not the live view's. */
+	CyNodeViewSnapshotImpl(CyNetworkViewSnapshotImpl parent, CyNodeViewImpl view, double x, double y, double w, double h) {
 		super(view.getSUID());
 		this.parent = parent;
 		this.view = view;
-		
-		// cache these values, they get looked up a lot
-		if(parent.isBVL()) {
-			x = getDoubleVP(view, BasicVisualLexicon.NODE_X_LOCATION);
-			y = getDoubleVP(view, BasicVisualLexicon.NODE_Y_LOCATION);
-			w = getDoubleVP(view, BasicVisualLexicon.NODE_WIDTH);
-			h = getDoubleVP(view, BasicVisualLexicon.NODE_HEIGHT);
-		} else {
-			x = y = w = h = 0;
-		}
-	}
-	
-	private static double getDoubleVP(CyNodeViewImpl view, VisualProperty<Double> vp) {
-		Object val = view.getVisualProperty(vp);
-		if(val instanceof Number) {
-			return ((Number)val).doubleValue();
-		}
-		return vp.getDefault();
+		this.x = x;
+		this.y = y;
+		this.w = w;
+		this.h = h;
 	}
 	
 	

@@ -40,6 +40,7 @@ import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.view.model.CyNetworkView;
+import org.cytoscape.view.presentation.property.BasicVisualLexicon;
 import org.cytoscape.view.model.CyNetworkViewSnapshot;
 import org.cytoscape.view.presentation.property.ArrowShapeVisualProperty;
 import org.cytoscape.ding.DVisualLexicon;
@@ -147,8 +148,8 @@ public class RenderBenchmark {
 		out.append(String.format(Locale.ROOT, "Ding render benchmark  %dx%d  iterations=%d  cores=%d  java=%s  bufferImageType=%d  edgeSlices=%d%n",
 				WIDTH, HEIGHT, iterations, Runtime.getRuntime().availableProcessors(), System.getProperty("java.version"),
 				CompositeImageCanvas.BUFFER_IMAGE_TYPE, PaintExecutors.EDGE_SLICE_COUNT));
-		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s %10s%n",
-				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame", "parComp", "parFrame"));
+		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s %10s %10s%n",
+				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "panQuery", "edges", "nodes", "composite", "frame", "parComp", "parFrame"));
 		System.out.print(out);
 
 		for (Scenario s : SCENARIOS) {
@@ -206,11 +207,19 @@ public class RenderBenchmark {
 
 		long[] tNodeQ = new long[iterations], tEdgeQ = new long[iterations], tEdges = new long[iterations],
 				tNodes = new long[iterations], tComp = new long[iterations], tFrame = new long[iterations],
-				tParFrame = new long[iterations], tParComp = new long[iterations];
+				tParFrame = new long[iterations], tParComp = new long[iterations], tPanQ = new long[iterations];
 		int maxPixelDiff = 0;
 		int[] slicesUsed = new int[1];
 
+		// With ding.benchmark.moveNode, one node moves before each frame, as in a drag or an animation, so a
+		// snapshot can't reuse anything that depends on node visual properties.
+		boolean moveNode = Boolean.getBoolean("ding.benchmark.moveNode");
+		var moved = view.getNodeView(nodes.get(0));
+		double movedX = moved.getVisualProperty(BasicVisualLexicon.NODE_X_LOCATION);
+		
 		for (int i = -WARMUP; i < iterations; i++) {
+			if (moveNode)
+				moved.setVisualProperty(BasicVisualLexicon.NODE_X_LOCATION, movedX + (i & 1));
 			// A fresh snapshot has an empty query cache, as after any model change.
 			CyNetworkViewSnapshot snapshot = view.createSnapshot();
 			long t0 = System.nanoTime();
@@ -238,6 +247,13 @@ public class RenderBenchmark {
 			g.dispose();
 			long t5 = System.nanoTime();
 			int[] seqPixels = pixels(comp);
+			
+			// A pan reuses the snapshot (panning doesn't change the model) but queries a new area.
+			float dx = area.width * 0.4f; // far enough that part of a fitted network leaves the view
+			long q0 = System.nanoTime();
+			snapshot.getSpacialIndex2D().queryOverlapNodes(area.x + dx, area.y, area.x + dx + area.width, area.y + area.height, null);
+			snapshot.getSpacialIndex2D().queryOverlapEdges(area.x + dx, area.y, area.x + dx + area.width, area.y + area.height, null);
+			long q1 = System.nanoTime();
 
 			if (i >= 0) {
 				tNodeQ[i] = t1 - t0;
@@ -246,6 +262,7 @@ public class RenderBenchmark {
 				tNodes[i] = t4 - t3;
 				tComp[i] = t5 - t4;
 				tFrame[i] = t5 - t0;
+				tPanQ[i] = q1 - q0;
 			}
 			
 			// Same frame with the edge layer (including its query) painted on a worker thread while this
@@ -280,9 +297,9 @@ public class RenderBenchmark {
 			maxPixelDiff = Math.max(maxPixelDiff, maxChannelDiff(seqPixels, pixels(parComp)));
 		}
 
-		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s %10s%n",
+		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s %10s %10s%n",
 				s.name, network.getNodeCount(), network.getEdgeCount(),
-				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParComp), ms(tParFrame))
+				ms(tNodeQ), ms(tEdgeQ), ms(tPanQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParComp), ms(tParFrame))
 				+ String.format(Locale.ROOT, "%18s edge slices=%d, max channel difference from the sequential frame=%d%n", "", slicesUsed[0], maxPixelDiff);
 	}
 
