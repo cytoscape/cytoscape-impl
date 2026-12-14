@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public final class PaintExecutors {
 
-	private static final int CORES = Math.max(1, Runtime.getRuntime().availableProcessors());
+	static final int CORES = Math.max(1, Runtime.getRuntime().availableProcessors());
 	
 	/** Paints whole layers (the edge layer) concurrently with the frame thread. */
 	public static final ExecutorService LAYERS = create("ding-layer-painter", CORES);

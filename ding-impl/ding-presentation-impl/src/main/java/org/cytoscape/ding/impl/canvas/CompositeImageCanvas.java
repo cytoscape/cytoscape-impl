@@ -8,8 +8,6 @@ import static org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation.Can
 import static org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation.CanvasID.FOREGROUND;
 
 import java.awt.Color;
-import java.awt.Graphics;
-import java.awt.Graphics2D;
 import java.awt.Image;
 import java.awt.Paint;
 import java.awt.image.BufferedImage;
@@ -40,10 +38,14 @@ public class CompositeImageCanvas {
 	private final EdgeCanvas<ImageGraphicsProvider> edgeCanvas;
 	private final AnnotationCanvas<ImageGraphicsProvider> bgAnnotationCanvas;
 	
+	private static final Color TRANSPARENT = new Color(0, 0, 0, 0);
+	
 	private Color bgColor = Color.WHITE;
 	
 	private GraphLOD lod;
-	private final ImageGraphicsProvider image;
+	/** The composite, opaque when the background is, since an opaque image is the cheapest to copy to the screen. */
+	private final ImageGraphicsProvider opaqueImage;
+	private final ImageGraphicsProvider alphaImage;
 	private final NetworkTransform transform;
 	
 	private final double[] weights;
@@ -55,7 +57,8 @@ public class CompositeImageCanvas {
 		this.re = re;
 		this.lod = lod;
 		this.transform = new NetworkTransform(w, h);
-		this.image = newBuffer(transform);
+		this.opaqueImage = new NetworkImageBuffer(transform, OPAQUE_COMPOSITE_TYPE);
+		this.alphaImage = new NetworkImageBuffer(transform, BufferedImage.TYPE_INT_ARGB);
 		
 		selectionCanvas = new SelectionCanvas<>(NullGraphicsProvider.INSTANCE, re);
 		fgAnnotationCanvas = new AnnotationCanvas<>(NullGraphicsProvider.INSTANCE, re, FOREGROUND);
@@ -76,10 +79,16 @@ public class CompositeImageCanvas {
 	
 	
 	/**
-	 * Image type of the layer and composite buffers. They are only drawn onto other images and the screen,
+	 * Image type of the layer buffers. They are only drawn onto other images and the screen,
 	 * never written out, so they can use premultiplied alpha, which Java2D composites without per-pixel conversion.
 	 */
 	public static final int BUFFER_IMAGE_TYPE = Integer.getInteger("ding.bufferImageType", BufferedImage.TYPE_INT_ARGB_PRE);
+	
+	/**
+	 * Image type of the composite when the background is opaque. It is copied to the screen on every frame,
+	 * and an opaque image needs no blending there, which is much faster than an image with alpha.
+	 */
+	public static final int OPAQUE_COMPOSITE_TYPE = Integer.getInteger("ding.compositeImageType", BufferedImage.TYPE_INT_RGB);
 	
 	/**
 	 * When true the edge layer, usually the most expensive one, is painted on a worker thread
@@ -159,20 +168,6 @@ public class CompositeImageCanvas {
 	protected RenderDetailFlags getRenderDetailFlags(UpdateType updateType) {
 		var snapshot = re.getViewModelSnapshot();
 		return RenderDetailFlags.create(snapshot, transform, lod, updateType);
-	}
-	
-	
-	private Image overlayImage(Image composite, Image image) {
-		return overlayImage(composite, image, 0, 0);
-	}
-	
-	private Image overlayImage(Image composite, Image image, int dx, int dy) {
-		if(image != null) {
-			Graphics g = composite.getGraphics();
-			g.drawImage(image, dx, dy, null);
-			g.dispose();
-		}
-		return composite;
 	}
 	
 	
@@ -307,19 +302,18 @@ public class CompositeImageCanvas {
 				edgeFuture = null;
 			}
 			
-			// Composite layers from bottom to top
-			composite = image.getImage();
-			fill(composite, bgColor);
-			overlayImage(composite, bgImage);
+			// Composite layers from bottom to top, in horizontal bands on several threads for large images
+			var compositor = new LayerCompositor().add(bgImage);
 			if(params.isPan && renderEdgeCanvas(params.update)) {
 				Image panImage = params.slowCanvas.getEdgeCanvas().getGraphicsProvier().getImage();
-				overlayImage(composite, panImage, params.panDx, params.panDy);
+				compositor.add(panImage, params.panDx, params.panDy);
 			} else {
-				overlayImage(composite, edgeImage);
+				compositor.add(edgeImage);
 			}
-			overlayImage(composite, nodeImage);
-			overlayImage(composite, fgImage);
-			overlayImage(composite, selectionImage);
+			compositor.add(nodeImage).add(fgImage).add(selectionImage);
+			boolean opaque = bgColor != null && bgColor.getAlpha() == 255;
+			composite = (opaque ? opaqueImage : alphaImage).getImage();
+			compositor.composite((BufferedImage) composite, bgColor == null ? TRANSPARENT : bgColor, PaintExecutors.LAYERS);
 		} finally {
 			// Never return while the edge layer is still painting, the next frame would paint into the same buffer.
 			if(edgeFuture != null) {
@@ -349,20 +343,6 @@ public class CompositeImageCanvas {
 			if(e.getCause() instanceof Error err)
 				throw err;
 			throw e;
-		}
-	}
-	
-	
-	private void fill(Image image, Color color) {
-		NetworkTransform t = getTransform();
-		Graphics2D g = (Graphics2D) image.getGraphics();
-		if(g != null) {
-			if(color == null) {
-				color = new Color(0,0,0,0); // transparent
-			}
-			g.setColor(color);
-			g.fillRect(0, 0, t.getPixelWidth(), t.getPixelHeight());
-			g.dispose();
 		}
 	}
 

@@ -10,6 +10,7 @@ import static org.junit.Assume.assumeTrue;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Image;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
@@ -28,6 +29,7 @@ import org.cytoscape.ding.impl.DNodeDetails;
 import org.cytoscape.ding.impl.DingRenderer;
 import org.cytoscape.ding.impl.DRenderingEngine.UpdateType;
 import org.cytoscape.ding.impl.canvas.CompositeImageCanvas;
+import org.cytoscape.ding.impl.canvas.LayerCompositor;
 import org.cytoscape.ding.impl.canvas.NetworkImageBuffer;
 import org.cytoscape.ding.impl.canvas.NetworkTransform;
 import org.cytoscape.ding.impl.canvas.PaintExecutors;
@@ -145,8 +147,8 @@ public class RenderBenchmark {
 		out.append(String.format(Locale.ROOT, "Ding render benchmark  %dx%d  iterations=%d  cores=%d  java=%s  bufferImageType=%d  edgeSlices=%d%n",
 				WIDTH, HEIGHT, iterations, Runtime.getRuntime().availableProcessors(), System.getProperty("java.version"),
 				CompositeImageCanvas.BUFFER_IMAGE_TYPE, PaintExecutors.EDGE_SLICE_COUNT));
-		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s%n",
-				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame", "parFrame"));
+		out.append(String.format(Locale.ROOT, "%-18s %8s %8s %10s %10s %10s %10s %10s %10s %10s %10s%n",
+				"scenario", "nodes", "edges", "nodeQuery", "edgeQuery", "edges", "nodes", "composite", "frame", "parComp", "parFrame"));
 		System.out.print(out);
 
 		for (Scenario s : SCENARIOS) {
@@ -188,7 +190,7 @@ public class RenderBenchmark {
 		int imageType = CompositeImageCanvas.BUFFER_IMAGE_TYPE;
 		var edgeBuffer = new NetworkImageBuffer(transform, imageType);
 		var nodeBuffer = new NetworkImageBuffer(transform, imageType);
-		var composite = new NetworkImageBuffer(transform, imageType);
+		var composite = new NetworkImageBuffer(transform, CompositeImageCanvas.OPAQUE_COMPOSITE_TYPE);
 		var edgeGrafx = new GraphGraphics(edgeBuffer);
 		// Extra buffers for the edge slices of the parallel frame, as EdgeCanvas creates them.
 		int sliceCount = PaintExecutors.EDGE_SLICE_COUNT;
@@ -204,7 +206,7 @@ public class RenderBenchmark {
 
 		long[] tNodeQ = new long[iterations], tEdgeQ = new long[iterations], tEdges = new long[iterations],
 				tNodes = new long[iterations], tComp = new long[iterations], tFrame = new long[iterations],
-				tParFrame = new long[iterations];
+				tParFrame = new long[iterations], tParComp = new long[iterations];
 		int maxPixelDiff = 0;
 		int[] slicesUsed = new int[1];
 
@@ -256,31 +258,31 @@ public class RenderBenchmark {
 				edgeGrafx.update(parFlags, true);
 				int n = GraphRenderer.renderEdgesSliced(new NoOutputProgressMonitor(), slices, PaintExecutors.EDGE_SLICES,
 						parSnapshot, parFlags, nodeDetails, edgeDetails, labelCache);
-				Graphics2D eg = (Graphics2D) edgeBuffer.getImage().getGraphics();
+				var merge = new LayerCompositor();
 				for (int k = 1; k < n; k++)
-					eg.drawImage(sliceBuffers[k].getImage(), 0, 0, null);
-				eg.dispose();
+					merge.add(sliceBuffers[k].getImage());
+				merge.composite(edgeBuffer.getImage(), null, PaintExecutors.EDGE_SLICES);
 				slicesUsed[0] = n;
 			}, PaintExecutors.LAYERS);
 			nodeGrafx.update(parFlags, true);
 			GraphRenderer.renderNodes(new NoOutputProgressMonitor(), nodeGrafx, parSnapshot, parFlags, nodeDetails, Collections.emptySet(), labelCache);
 			edgeTask.join();
-			Image parComp = composite.getImage();
-			Graphics2D pg = (Graphics2D) parComp.getGraphics();
-			pg.setColor(Color.WHITE);
-			pg.fillRect(0, 0, transform.getPixelWidth(), transform.getPixelHeight());
-			pg.drawImage(edgeBuffer.getImage(), 0, 0, null);
-			pg.drawImage(nodeBuffer.getImage(), 0, 0, null);
-			pg.dispose();
+			long pc = System.nanoTime();
+			// Composited in bands on several threads, as CompositeImageCanvas does.
+			BufferedImage parComp = composite.getImage();
+			new LayerCompositor().add(edgeBuffer.getImage()).add(nodeBuffer.getImage())
+					.composite(parComp, Color.WHITE, PaintExecutors.LAYERS);
 			long p1 = System.nanoTime();
-			if (i >= 0)
+			if (i >= 0) {
 				tParFrame[i] = p1 - p0;
+				tParComp[i] = p1 - pc;
+			}
 			maxPixelDiff = Math.max(maxPixelDiff, maxChannelDiff(seqPixels, pixels(parComp)));
 		}
 
-		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s%n",
+		return String.format(Locale.ROOT, "%-18s %8d %8d %10s %10s %10s %10s %10s %10s %10s %10s%n",
 				s.name, network.getNodeCount(), network.getEdgeCount(),
-				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParFrame))
+				ms(tNodeQ), ms(tEdgeQ), ms(tEdges), ms(tNodes), ms(tComp), ms(tFrame), ms(tParComp), ms(tParFrame))
 				+ String.format(Locale.ROOT, "%18s edge slices=%d, max channel difference from the sequential frame=%d%n", "", slicesUsed[0], maxPixelDiff);
 	}
 

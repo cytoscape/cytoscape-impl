@@ -1,7 +1,5 @@
 package org.cytoscape.ding.impl.canvas;
 
-import java.awt.Graphics;
-
 import org.cytoscape.ding.impl.DRenderingEngine;
 import org.cytoscape.ding.impl.work.ProgressMonitor;
 import org.cytoscape.graph.render.immed.GraphGraphics;
@@ -46,11 +44,11 @@ public class EdgeCanvas<GP extends GraphicsProvider> extends DingCanvas<GP> {
 			int n = GraphRenderer.renderEdgesSliced(pm, slices, PaintExecutors.EDGE_SLICES, netViewSnapshot,
 					flags, nodeDetails, edgeDetails, labelProvider);
 			if(n > 1) {
-				Graphics g = buffer.getImage().getGraphics();
+				var compositor = new LayerCompositor();
 				for(int i = 1; i < n; i++) {
-					g.drawImage(sliceBuffers[i].getImage(), 0, 0, null);
+					compositor.add(sliceBuffers[i].getImage());
 				}
-				g.dispose();
+				compositor.composite(buffer.getImage(), null, PaintExecutors.EDGE_SLICES);
 			}
 		} else {
 			GraphRenderer.renderEdges(pm, graphGraphics, netViewSnapshot, flags, nodeDetails, edgeDetails, labelProvider);
