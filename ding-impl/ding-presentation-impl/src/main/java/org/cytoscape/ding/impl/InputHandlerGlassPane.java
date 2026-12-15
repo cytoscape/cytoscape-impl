@@ -12,6 +12,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
 import java.awt.Image;
 import java.awt.Point;
 import java.awt.Rectangle;
@@ -50,6 +51,7 @@ import org.cytoscape.ding.impl.cyannotator.annotations.AnchorLocation;
 import org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation;
 import org.cytoscape.ding.impl.cyannotator.annotations.DingAnnotation.CanvasID;
 import org.cytoscape.ding.impl.cyannotator.create.AbstractDingAnnotationFactory;
+import org.cytoscape.ding.impl.cyannotator.ui.AnnotationDropTarget;
 import org.cytoscape.ding.impl.cyannotator.tasks.EditAnnotationTaskFactory;
 import org.cytoscape.ding.impl.cyannotator.utils.ViewUtils;
 import org.cytoscape.ding.impl.undo.AnnotationEdit;
@@ -166,10 +168,14 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 		
 		this.popupMenuHelper = new PopupMenuHelper(re, InputHandlerGlassPane.this, registrar);
 		this.progressBar = addProgressBar();
+		
+		if (!GraphicsEnvironment.isHeadless())
+			new AnnotationDropTarget(this, re, registrar);
 	}
 	
 	@Override
 	public void dispose() {
+		setDropTarget(null);
 		orderedMouseAdapter.dispose();
 		re = null;
 		cyAnnotator = null;
