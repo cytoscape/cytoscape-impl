@@ -5,27 +5,27 @@ import static org.cytoscape.work.ServiceProperties.PREFERRED_MENU;
 import static org.cytoscape.work.ServiceProperties.TITLE;
 
 import java.util.Properties;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import org.cytoscape.application.CyApplicationConfiguration;
+import org.cytoscape.application.CyUserLog;
 import org.cytoscape.cycl.CyCLFactory;
 import org.cytoscape.property.CyProperty;
 import org.cytoscape.service.util.AbstractCyActivator;
 import org.cytoscape.work.TaskFactory;
 import org.osgi.framework.BundleContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class CyActivator extends AbstractCyActivator
 {
+	private static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
+
 	@Override
 	public void start(BundleContext context) throws Exception
 	{
 		// Start CyCL in separate thread
-		final ExecutorService execService = Executors.newSingleThreadExecutor();
-		execService.submit(()-> {
+		Thread thread = new Thread(() -> {
 			try {
-				//System.out.println("Preferred device = " + preferredDevice);
-
 				CyApplicationConfiguration applicationConfig = getService(context, CyApplicationConfiguration.class);
 				CyProperty<Properties> cyPropertyServiceRef = getService(context, CyProperty.class, "(cyPropertyName=cytoscape3.props)");
 
@@ -34,9 +34,9 @@ public class CyActivator extends AbstractCyActivator
 				CyCLFactory service = new CyCLFactoryImpl();
 
         if (CyCL.getDevices().size() == 0) {
-				  System.out.println("No devices found");
+          logger.info("No OpenCL devices found");
         } else {
-          System.out.println("Top device after init = " + CyCL.getDevices().get(0).getName());
+          logger.info("OpenCL device: " + CyCL.getDevices().get(0).getName());
         }
 
 				Properties properties = new Properties();
@@ -53,10 +53,11 @@ public class CyActivator extends AbstractCyActivator
 					registerService(context, settingsTaskFactory, TaskFactory.class, settingsTaskFactoryProps);
 				}
 			} catch (Exception e) {
-				e.printStackTrace();
+				logger.error("Could not start CyCL", e);
 			}
-		});
-
+		}, "CyCL initialization");
+		thread.setDaemon(true);
+		thread.start();
 
 	}
 }
