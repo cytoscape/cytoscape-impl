@@ -18,9 +18,11 @@ import java.awt.Color;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.LayoutManager;
+import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.MouseEvent;
 import java.awt.event.ActionListener;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -47,6 +49,7 @@ import org.cytoscape.internal.model.SelectionMode;
 import org.cytoscape.internal.util.IconUtil;
 import org.cytoscape.internal.util.SimpleToolBarToggleButton;
 import org.cytoscape.internal.util.Util;
+import org.cytoscape.internal.view.util.CyToolBar;
 import org.cytoscape.internal.view.util.ExportSize;
 import org.cytoscape.internal.view.util.ViewUtil;
 import org.cytoscape.model.CyNetwork;
@@ -987,6 +990,11 @@ public class NetworkViewContainer extends SimpleRootPaneContainer {
 					mode != null ? mode.getToolTipText() : null,
 					tipIcon
 			);
+		}
+		
+		@Override
+		public Point getToolTipLocation(MouseEvent evt) {
+			return CyToolBar.getToolTipLocation(this);
 		}
 		
 		public SelectionMode getMode() {

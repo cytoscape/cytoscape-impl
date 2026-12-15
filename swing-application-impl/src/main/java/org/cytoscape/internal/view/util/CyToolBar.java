@@ -11,11 +11,14 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.event.AWTEventListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.ComponentListener;
+import java.awt.event.MouseEvent;
 import java.awt.image.FilteredImageSource;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -88,6 +91,12 @@ public class CyToolBar extends JToolBar {
 	private static int BUTTON_BORDER_SIZE = 2;
 	private static int DEF_ICON_WIDTH = 32;
 	private static int DEF_ICON_HEIGHT = 32;
+	
+	/** Distance between the mouse pointer and the tool tip, when Swing shows it at the default location. */
+	private static final int TOOL_TIP_OFFSET = 20;
+	/** Distance between the button and the tool tip, when it's shown above the button. */
+	private static final int TOOL_TIP_GAP = 4;
+	private static final String TOOL_TIP_SIZE_KEY = "CyToolBar.toolTipSize";
 	
 	protected final int iconWidth;
 	protected final int iconHeight;
@@ -695,6 +704,10 @@ public class CyToolBar extends JToolBar {
 					return CyToolBar.createToolTip(this, action);
 				}
 				@Override
+				public Point getToolTipLocation(MouseEvent evt) {
+					return CyToolBar.getToolTipLocation(this);
+				}
+				@Override
 				public void paint(Graphics g) {
 					if (isSelected()) {
 						var g2 = (Graphics2D) g.create();
@@ -725,6 +738,10 @@ public class CyToolBar extends JToolBar {
 				@Override
 				public JToolTip createToolTip() {
 					return CyToolBar.createToolTip(this, action);
+				}
+				@Override
+				public Point getToolTipLocation(MouseEvent evt) {
+					return CyToolBar.getToolTipLocation(this);
 				}
 			};
 		}
@@ -771,6 +788,43 @@ public class CyToolBar extends JToolBar {
 				(String) action.getValue(Action.SHORT_DESCRIPTION),
 				(String) action.getValue(Action.LONG_DESCRIPTION),
 				action.getToolTipImage() == null ? null : new ImageIcon(action.getToolTipImage()));
+	}
+	
+	/**
+	 * Swing moves a tool tip up when there is no room for it below the mouse pointer, which can put it on top of the
+	 * button and block the user's clicks. In that case, this method returns a location that is entirely above the button.
+	 * 
+	 * @return the tool tip location relative to the component or null if the default location can be used
+	 */
+	public static Point getToolTipLocation(JComponent comp) {
+		var gc = comp.getGraphicsConfiguration();
+		
+		if (gc == null || !comp.isShowing())
+			return null;
+		
+		// Creating a tool tip is not cheap and this is called whenever the mouse moves, so do it only once
+		var tipSize = (Dimension) comp.getClientProperty(TOOL_TIP_SIZE_KEY);
+		
+		if (tipSize == null) {
+			tipSize = comp.createToolTip().getPreferredSize();
+			comp.putClientProperty(TOOL_TIP_SIZE_KEY, tipSize);
+		}
+		
+		var screen = gc.getBounds();
+		var insets = Toolkit.getDefaultToolkit().getScreenInsets(gc);
+		screen.x += insets.left;
+		screen.y += insets.top;
+		screen.width -= insets.left + insets.right;
+		screen.height -= insets.top + insets.bottom;
+		
+		return getToolTipLocation(new Rectangle(comp.getLocationOnScreen(), comp.getSize()), tipSize, screen);
+	}
+	
+	static Point getToolTipLocation(Rectangle comp, Dimension tip, Rectangle screen) {
+		boolean fitsBelow = comp.y + comp.height + TOOL_TIP_OFFSET + tip.height <= screen.y + screen.height;
+		boolean fitsAbove = comp.y - TOOL_TIP_GAP - tip.height >= screen.y;
+		
+		return !fitsBelow && fitsAbove ? new Point(0, -TOOL_TIP_GAP - tip.height) : null;
 	}
 	
 	protected static class ToolBarItem {
