@@ -110,6 +110,12 @@ public class SVGLayer implements Cy2DGraphicLayer {
 		g2.translate(x - nw / 2.0f, y - nh / 2.0f);
 		g2.scale(scale, scale);
 		
+		// svgSalamander only removes an element's "clip-path" after drawing it if the graphics already had a clip,
+		// otherwise everything drawn after that element is clipped as well (CYTOSCAPE-13153).
+		// This clip is larger than the image, so it doesn't cut anything (e.g. strokes) that exceeds its bounds.
+		if (g2.getClip() == null)
+			g2.setClip(new Rectangle2D.Double(-iw, -ih, 3 * iw, 3 * ih));
+		
 		try {
 			diagram.render(g2);
 		} catch (Exception e) {
