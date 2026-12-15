@@ -40,7 +40,6 @@ public class CyCLSettingsTask extends AbstractTask implements TunableValidator
 
 	public CyCLSettingsTask(CyProperty<Properties> properties) 
 	{
-    System.out.println("Settings task");
 		oldSettings = new HashMap<String, String>();
 		this.properties = properties.getProperties();
 				

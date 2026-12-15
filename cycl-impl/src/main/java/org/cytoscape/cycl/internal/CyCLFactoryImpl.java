@@ -6,6 +6,7 @@ import java.util.Properties;
 import org.cytoscape.application.CyApplicationConfiguration;
 import org.cytoscape.cycl.CyCLContext;
 import org.cytoscape.cycl.CyCLDevice;
+import org.cytoscape.cycl.CyCLException;
 import org.cytoscape.cycl.CyCLFactory;
 import org.cytoscape.cycl.CyCLPlatform;
 import org.cytoscape.property.CyProperty;
@@ -28,7 +29,10 @@ public class CyCLFactoryImpl implements CyCLFactory {
 
   @Override
 	public CyCLDevice getDevice() {
-    return CyCL.getDevices().get(0);
+    List<CyCLDevice> devices = CyCL.getDevices();
+    if (devices.isEmpty())
+      throw new CyCLException("OpenCL isn't available on this computer");
+    return devices.get(0);
   }
 
   @Override
