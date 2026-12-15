@@ -1184,7 +1184,7 @@ public class NetworkMainPanel extends JPanel implements CytoPanelComponent2 {
 			);
 			
 			dropIconLabel.setIcon(
-					new ImageIcon(getClass().getClassLoader().getResource("/images/drop-net-file-56.png")));
+					new ImageIcon(getClass().getResource("/images/drop-net-file-56.png")));
 			dropIconLabel.setForeground(fg);
 			
 			dropLabel.setFont(dropLabel.getFont().deriveFont(18.0f).deriveFont(Font.BOLD));

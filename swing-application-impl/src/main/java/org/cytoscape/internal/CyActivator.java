@@ -540,10 +540,12 @@ public class CyActivator extends AbstractCyActivator {
 		netViewMainPanel = new NetworkViewMainPanel(gridViewToggleModel, cytoscapeMenus, viewComparator, serviceRegistrar);
 		netViewMediator = new NetworkViewMediator(netViewMainPanel, netMediator, gridViewToggleModel, serviceRegistrar);
 		
+		netSelectionMediator = new NetworkSelectionMediator(netMainPanel, netViewMainPanel, rootNetManager, serviceRegistrar);
+		
 		cytoscapeDesktop = new CytoscapeDesktop(cytoscapeMenus, netViewMediator, serviceRegistrar);
 
 		var sessionIO = new SessionIO();
-		sessionHandler = new SessionHandler(cytoscapeDesktop, netViewMediator, sessionIO, netMainPanel, serviceRegistrar);
+		sessionHandler = new SessionHandler(cytoscapeDesktop, netSelectionMediator, sessionIO, netMainPanel, serviceRegistrar);
 		
 		layoutMenuPopulator = new LayoutMenuPopulator(cytoscapeMenuBar, serviceRegistrar);
 		cytoscapeMenuPopulator = new CytoscapeMenuPopulator(cytoscapeDesktop, rootNetManager, serviceRegistrar);
@@ -578,7 +580,6 @@ public class CyActivator extends AbstractCyActivator {
 		rowsSetViewUpdater = new RowsSetViewUpdater(rowViewTracker, netViewMediator, serviceRegistrar);
 
 		recentSessionManager = new RecentSessionManager(serviceRegistrar);
-		netSelectionMediator = new NetworkSelectionMediator(netMainPanel, netViewMainPanel, rootNetManager, serviceRegistrar);
 		
 		///// CyActions ////
 		undoAction = new UndoAction(serviceRegistrar);

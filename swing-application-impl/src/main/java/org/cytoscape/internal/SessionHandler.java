@@ -11,7 +11,6 @@ import java.util.Map;
 
 import javax.swing.JOptionPane;
 
-import org.cytoscape.application.CyApplicationManager;
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.application.events.CyShutdownRequestedEvent;
 import org.cytoscape.application.events.CyShutdownRequestedListener;
@@ -27,7 +26,7 @@ import org.cytoscape.internal.view.CytoPanelImpl;
 import org.cytoscape.internal.view.CytoPanelStateInternal;
 import org.cytoscape.internal.view.CytoscapeDesktop;
 import org.cytoscape.internal.view.NetworkMainPanel;
-import org.cytoscape.internal.view.NetworkViewMediator;
+import org.cytoscape.internal.view.NetworkSelectionMediator;
 import org.cytoscape.internal.view.util.ViewUtil;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNetworkManager;
@@ -80,7 +79,7 @@ public class SessionHandler implements CyShutdownRequestedListener, SessionLoade
 	private final Map<String, CytoPanelName> CYTOPANEL_NAMES = new LinkedHashMap<>();
 	
 	private final CytoscapeDesktop desktop;
-	private final NetworkViewMediator netViewMediator;
+	private final NetworkSelectionMediator netSelectionMediator;
 	private final SessionIO sessionIO;
 	private final NetworkMainPanel netPanel;
 	private final CyServiceRegistrar serviceRegistrar;
@@ -89,13 +88,13 @@ public class SessionHandler implements CyShutdownRequestedListener, SessionLoade
 	
 	public SessionHandler(
 			CytoscapeDesktop desktop,
-			NetworkViewMediator netViewMediator,
+			NetworkSelectionMediator netSelectionMediator,
 			SessionIO sessionIO,
 			NetworkMainPanel netPanel,
 			CyServiceRegistrar serviceRegistrar
 	) {
 		this.desktop = desktop;
-		this.netViewMediator = netViewMediator;
+		this.netSelectionMediator = netSelectionMediator;
 		this.sessionIO = sessionIO;
 		this.netPanel = netPanel;
 		this.serviceRegistrar = serviceRegistrar;
@@ -181,8 +180,15 @@ public class SessionHandler implements CyShutdownRequestedListener, SessionLoade
 	public void handleEvent(SessionLoadedEvent e) {
 		var sess = e.getLoadedSession();
 
-		if (sess != null)
-			invokeOnEDT(() -> postLoading(sess));
+		invokeOnEDT(() -> {
+			try {
+				if (sess != null)
+					postLoading(sess);
+			} finally {
+				// Always call this, or the selection of networks and views will not be synchronized anymore
+				netSelectionMediator.sessionRestored();
+			}
+		});
 	}
 	
 	private File saveSessionState(SessionAboutToBeSavedEvent e) {
@@ -347,16 +353,6 @@ public class SessionHandler implements CyShutdownRequestedListener, SessionLoade
 		var sortedNetworks = ViewUtil.getSessionNetworks(serviceRegistrar);
 		ViewUtil.sortNetworksByCreationPos(sortedNetworks, netPos);
 		
-		var applicationMgr = serviceRegistrar.getService(CyApplicationManager.class);
-		
-		var selectedNetworks = applicationMgr.getSelectedNetworks();
-		var selectedViews = applicationMgr.getSelectedNetworkViews();
-		
-		invokeOnEDT(() -> {
-			netPanel.setNetworks(sortedNetworks);
-			
-			netPanel.setSelectedNetworks(selectedNetworks);
-			netViewMediator.getNetworkViewMainPanel().setSelectedNetworkViews(selectedViews);
-		});
+		netPanel.setNetworks(sortedNetworks);
 	}
 }
