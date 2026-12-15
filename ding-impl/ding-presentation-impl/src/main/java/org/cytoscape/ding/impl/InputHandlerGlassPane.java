@@ -16,6 +16,8 @@ import java.awt.Image;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
+import java.awt.event.FocusEvent;
+import java.awt.event.FocusListener;
 import java.awt.event.KeyEvent;
 import java.awt.event.KeyListener;
 import java.awt.event.MouseAdapter;
@@ -141,6 +143,7 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 		// Order matters, some listeners use MouseEvent.consume() to prevent subsequent listeners from running
 		orderedMouseAdapter = new OrderedMouseAdapter(
 			new FocusRequestListener(),
+			new SelectionCursorListener(), // needs to go before any listener that consumes events
 			new CanvasKeyListener(),  // key listener also needs to listen for mouse presses
 			new ContextMenuListener(),
 			new DoubleClickListener(),
@@ -156,6 +159,8 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 		addMouseListener(orderedMouseAdapter);
 		addMouseMotionListener(orderedMouseAdapter);
 		addKeyListener(orderedMouseAdapter.get(CanvasKeyListener.class));
+		addKeyListener(orderedMouseAdapter.get(SelectionCursorListener.class));
+		addFocusListener(orderedMouseAdapter.get(SelectionCursorListener.class));
 		addMouseWheelListener(new CanvasMouseWheelListener());
 		setFocusable(true); // key listener needs the focus
 		
@@ -659,6 +664,87 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 		@Override
 		public void mousePressed(MouseEvent e) {
 			requestFocusInWindow(); // need to do this to receive key events
+		}
+	}
+	
+	/**
+	 * Changes the cursor while the keys that switch from panning to drag-selection are down.
+	 * It only looks at the key modifiers, because checking what is under the cursor is too expensive to be done
+	 * every time the mouse moves.
+	 */
+	private class SelectionCursorListener extends MouseAdapter implements KeyListener, FocusListener {
+		
+		private final Cursor selectionCursor = Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR);
+		
+		private boolean active;
+		private boolean mousePressed;
+		
+		@Override
+		public void mouseMoved(MouseEvent e) {
+			mousePressed = false; // Just in case the release event went to another component (e.g. a popup menu)
+			update(isDragSelectionKeyDown(e));
+		}
+		
+		@Override
+		public void mousePressed(MouseEvent e) {
+			mousePressed = true;
+			active = false; // The other listeners set the cursor now
+		}
+		
+		@Override
+		public void mouseReleased(MouseEvent e) {
+			mousePressed = false;
+		}
+		
+		@Override
+		public void mouseExited(MouseEvent e) {
+			update(false);
+		}
+		
+		@Override
+		public void keyPressed(KeyEvent e) {
+			update(isDragSelectionKeyDown(e));
+		}
+		
+		@Override
+		public void keyReleased(KeyEvent e) {
+			update(isDragSelectionKeyDown(e));
+		}
+		
+		@Override
+		public void keyTyped(KeyEvent e) {
+			// Just ignore...
+		}
+		
+		@Override
+		public void focusGained(FocusEvent e) {
+			// Just ignore...
+		}
+		
+		@Override
+		public void focusLost(FocusEvent e) {
+			update(false); // We may never know that the key was released
+		}
+		
+		/** Called when a drag-selection starts. The cursor is reset by the {@link PanListener} when the mouse is released. */
+		public void selectionStarted() {
+			changeCursor(selectionCursor);
+		}
+		
+		private void update(boolean keyDown) {
+			if (keyDown == active || mousePressed || isCursorInUse())
+				return;
+			
+			active = keyDown;
+			changeCursor(active ? selectionCursor : Cursor.getDefaultCursor());
+		}
+		
+		/** The user is adding an annotation or edge, so Shift or Ctrl don't start a selection. */
+		private boolean isCursorInUse() {
+			return re == null
+					|| maybe(AddAnnotationListener.class).map(l -> l.getAnnotationFactory() != null).orElse(true)
+					|| maybe(AddEdgeListener.class).map(AddEdgeListener::addingEdge).orElse(true)
+					|| cyAnnotator.getRepositioningArrow() != null;
 		}
 	}
 	
@@ -1542,6 +1628,7 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 				selectionLasso = new GeneralPath();
 				selectionLasso.moveTo(e.getX(), e.getY());
 				start = e.getPoint();
+				get(SelectionCursorListener.class).selectionStarted();
 				e.consume();
 			}
 		}
@@ -1612,7 +1699,7 @@ public class InputHandlerGlassPane extends JComponent implements CyDisposable {
 				get(AddEdgeListener.class).reset();
 				mousePressedPoint = e.getPoint();
 				selectionRect = new Rectangle(e.getX(), e.getY(), 0, 0);
-				changeCursor(Cursor.getPredefinedCursor(Cursor.DEFAULT_CURSOR));
+				get(SelectionCursorListener.class).selectionStarted();
 				e.consume();
 			}
 		}
