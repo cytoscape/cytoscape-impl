@@ -78,7 +78,11 @@ public class GenerateDiscreteValuesAction extends AbstractVizMapperAction {
 				
 				for (var vpsItem : vpSheetItems) {
 					var model = vpsItem.getModel();
-			
+					
+					// Skip items that have no values to generate (e.g. dependencies, properties with no mapping)
+					if (!(model.getVisualMappingFunction() instanceof DiscreteMapping))
+						continue;
+					
 					var vp = model.getVisualProperty();
 					var vpValueType = vp.getRange().getType();
 					var generatorType = generator.getDataType();

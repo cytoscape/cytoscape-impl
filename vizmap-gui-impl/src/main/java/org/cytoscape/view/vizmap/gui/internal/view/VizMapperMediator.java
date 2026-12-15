@@ -633,6 +633,10 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 	}
 
 	private void addViewListeners(VisualPropertySheet vpSheet, VisualPropertySheetItem<?> vpSheetItem) {
+		// Right-click (any type of item, including dependencies)
+		var cmMouseListener = new ContextMenuMouseListener(vpSheet, vpSheetItem);
+		vpSheetItem.addMouseListener(cmMouseListener);
+		
 		if (vpSheetItem.getModel().getVisualPropertyDependency() == null) {
 			// It's a regular VisualProperty Editor...
 			
@@ -715,10 +719,6 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 					}
 				});
 			}
-			
-			// Right-click
-			var cmMouseListener = new ContextMenuMouseListener(vpSheet, vpSheetItem);
-			vpSheetItem.addMouseListener(cmMouseListener);
 			
 			if (vpSheetItem.getModel().isVisualMappingAllowed()) {
 				vpSheetItem.getPropSheetPnl().getTable().addMouseListener(cmMouseListener);
