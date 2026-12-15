@@ -1,10 +1,13 @@
 package org.cytoscape.cycl.internal;
 
+import org.cytoscape.application.CyUserLog;
 import org.cytoscape.cycl.*;
 
 import org.lwjgl.*;
 import org.lwjgl.opencl.*;
 import org.lwjgl.system.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.nio.*;
 
@@ -13,14 +16,11 @@ import static org.lwjgl.system.MemoryStack.*;
 import static org.lwjgl.system.MemoryUtil.*;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Scanner;
-import java.util.Map.Entry;
 
 /***
  * Represents functionality associated with a single OpenCL device.
@@ -42,7 +42,9 @@ public class CyCLDeviceImpl implements CyCLDevice
    */
   private static final String POCL_PLATFORM_NAME = "Portable Computing Language";
 
-  private Boolean finalized;
+  private static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
+
+  private boolean finalized;
 
   public String platformName;
 
@@ -75,8 +77,8 @@ public class CyCLDeviceImpl implements CyCLDevice
   public final int prefWidthFloat;
   public final int prefWidthDouble;
 
-  private final CyCLContext context;
-  private final HashMap<String, CyCLProgram> programs;
+  private CyCLContextImpl context;
+  private final HashMap<String, CyCLProgramImpl> programs;
 
   private final long device;
   private final CyCLPlatformImpl devicePlatform;
@@ -84,28 +86,24 @@ public class CyCLDeviceImpl implements CyCLDevice
   public final long bestBlockSize;
   public final long bestWarpSize;
 
-  // Logarithmic scale, lower is better
-  public final double benchmarkScore;
+  // Seconds, lower is better. This is infinite if the benchmark hasn't been run.
+  public double benchmarkScore = Double.POSITIVE_INFINITY;
 
   /***
-   * Initializes a context for the device, acquires all property values and runs a benchmark.
+   * Initializes a context for the device and acquires all property values.
    *
    * @param device LWJGL device ID
    * @param platform LWJGL platform ID
    */
-  private CyCLDeviceImpl(long device, CyCLPlatform platform, boolean doBenchmark)
+  CyCLDeviceImpl(long device, CyCLPlatform platform)
   {
     finalized = false;
 
     this.device = device;
     devicePlatform = (CyCLPlatformImpl)platform;
 
-    // Thread.dumpStack();
-
     // Obtain information about the platform the device belongs to
     platformName = devicePlatform.getPlatformInfoStringUTF8(CL10.CL_PLATFORM_NAME);
-    System.out.println("Platform: "+platformName);
-    context = new CyCLContextImpl(platform, this);
     programs = new HashMap<>();
 
     // Obtain information about the platform the device belongs to
@@ -114,7 +112,6 @@ public class CyCLDeviceImpl implements CyCLDevice
       //platformName = platformName.substring(0, platformName.indexOf(" "));
 
     // Obtain information about the device
-    CLCapabilities caps = CL.createDeviceCapabilities(device, devicePlatform.getCapabilities());
     vendor = getDeviceInfoStringUTF8(CL_DEVICE_VENDOR);
     version = getDeviceInfoStringUTF8(CL_DEVICE_VERSION);
     name = version + " " + getDeviceInfoStringUTF8(CL_DEVICE_NAME);
@@ -129,10 +126,10 @@ public class CyCLDeviceImpl implements CyCLDevice
       type = DeviceTypes.CPU;
 
     computeUnits = getDeviceInfoInt(CL10.CL_DEVICE_MAX_COMPUTE_UNITS);
-    workItemDimensions = getDeviceInfoLong(CL10.CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS);
+    workItemDimensions = getDeviceInfoInt(CL10.CL_DEVICE_MAX_WORK_ITEM_DIMENSIONS);
     maxWorkItemSizes = getDeviceInfoLongArray(CL10.CL_DEVICE_MAX_WORK_ITEM_SIZES);
     maxWorkGroupSize = getDeviceInfoLong(CL10.CL_DEVICE_MAX_WORK_GROUP_SIZE);
-    clockFrequency = getDeviceInfoLong(CL10.CL_DEVICE_MAX_CLOCK_FREQUENCY);
+    clockFrequency = getDeviceInfoInt(CL10.CL_DEVICE_MAX_CLOCK_FREQUENCY);
     addressBits = getDeviceInfoInt(CL10.CL_DEVICE_ADDRESS_BITS);
     maxMallocSize = getDeviceInfoLong(CL10.CL_DEVICE_MAX_MEM_ALLOC_SIZE);
     globalMemSize = getDeviceInfoLong(CL10.CL_DEVICE_GLOBAL_MEM_SIZE);
@@ -155,8 +152,6 @@ public class CyCLDeviceImpl implements CyCLDevice
     prefWidthLong = getDeviceInfoInt(CL10.CL_DEVICE_PREFERRED_VECTOR_WIDTH_LONG);
     prefWidthFloat = getDeviceInfoInt(CL10.CL_DEVICE_PREFERRED_VECTOR_WIDTH_FLOAT);
     prefWidthDouble = getDeviceInfoInt(CL10.CL_DEVICE_PREFERRED_VECTOR_WIDTH_DOUBLE);
-
-    System.out.println("Device: "+name);
 
     // Nvidia and Intel have 32 threads per warp, AMD has 64
     if(type == DeviceTypes.GPU)
@@ -212,14 +207,34 @@ public class CyCLDeviceImpl implements CyCLDevice
     }
 
 
-    // Run the benchmark
-    if (doBenchmark)
+    // This is last so that it doesn't need to be released if there's a problem with any of the above
+    context = new CyCLContextImpl(platform, this);
+  }
+
+  /**
+   * Some errors, such as a kernel using memory outside of its buffers, mean that nothing else can be run in the same
+   * context. One broken kernel shouldn't stop everything else from using the device until Cytoscape is restarted, so
+   * this starts again with a new context. The programs need to be added again, and existing buffers can't be used.
+   * Not all drivers allow it: NVIDIA's doesn't let the same process use OpenCL again after some errors.
+   */
+  private CyCLContextImpl getContext()
+  {
+    synchronized (programs)
     {
-      benchmarkScore = performBenchmark(false /*do not use offsets*/);
-    }
-    else
-    {
-      benchmarkScore = 0.0;
+      if (context.isBroken())
+      {
+        logger.warn("Restarting OpenCL for " + name + " because of an earlier error");
+        programs.clear();
+        try
+        {
+          context = new CyCLContextImpl(devicePlatform, this);
+        }
+        catch (RuntimeException e)
+        {
+          throw new CyCLException("OpenCL stopped working because of an earlier error. Cytoscape needs to be restarted to use "+name+" again.", e);
+        }
+      }
+      return context;
     }
   }
 
@@ -227,130 +242,67 @@ public class CyCLDeviceImpl implements CyCLDevice
    * Runs a simple benchmark on the device. If there is a problem, a {@link CyCLException} is thrown, otherwise
    * it returns the benchmark score.
    * @param useOffsets if true, the benchmark includes offset workloads
-   * @return the benchmark value. The lower, the better.
+   * @return the time in seconds. The lower, the better.
    */
   public double performBenchmark(boolean useOffsets)
   {
-    String sumProgramSource =
-      "__kernel void BenchmarkKernel(__global const int* a, __global const int* b, __global int* c, int const size) {\n"
-          + "  const int itemId = get_global_id(0);\n" 
-          + "  if(itemId < size) {\n"
-          + "    c[itemId] = a[itemId] + b[itemId];\n" 
-          + "  }\n" 
-          + "}";
+    final int n = 1 << 11; // The time goes up with the square of this
+    final int repeats = 3;
+
+    int[] a = new int[n];
+    for(int i = 0; i < n; i++)
+      a[i] = i;
+    int[] c = new int[n];
 
     CyCLProgramImpl program = null;
-    try {
-      program = new CyCLProgramImpl(context, this, getClass().getResource("/Benchmark.cl"), new String[] { "BenchmarkKernel" }, null, false);
-      // program = new CyCLProgram(context, this, sumProgramSource, new String[] { "BenchmarkKernel" }, null, false);
-    }
-    catch (Exception e1) {
-      throw new CyCLException("Could not build benchmark program.", e1);
-    }
+    List<CyCLBuffer> buffers = new ArrayList<>();
+    try
+    {
+      program = new CyCLProgramImpl(getContext(), this, getClass().getResource("/Benchmark.cl"), new String[] { "BenchmarkKernel" }, null, false);
+      CyCLKernel kernel = program.getKernel("BenchmarkKernel");
 
-    try {
-      IntBuffer errorBuffer = BufferUtils.createIntBuffer(1);
+      buffers.add(createWriteBuffer(a));
+      buffers.add(createWriteBuffer(a));
+      buffers.add(createReadBuffer(c));
 
-      int n = 1 << 13;
-      int[] a = new int[n];
-      int[] b = new int[n];
-      int[] c = new int[n];
-
-      for(int i=0; i < n; i++)
+      // The first one is a warm up
+      double best = Double.POSITIVE_INFINITY;
+      for (int repeat = 0; repeat <= repeats; repeat++)
       {
-        a[i] = i;
-        b[i] = i;
+        long timeStart = System.nanoTime();
+        if (useOffsets)
+        {
+          for (int offset = 0; offset < n; offset += 1024)
+            kernel.executeWithOffset(new long[] { 1024 }, null, new long[] { offset }, buffers.get(0), buffers.get(1), buffers.get(2), n);
+        }
+        else
+          kernel.execute(new long[] { n }, null, buffers.get(0), buffers.get(1), buffers.get(2), n);
+
+        if (repeat > 0)
+          best = Math.min(best, (System.nanoTime() - timeStart) * 1e-9);
       }
 
-      CyCLBuffer bufferA = createWriteBuffer(a);
-      CyCLBuffer bufferB = createWriteBuffer(b);
-      CyCLBuffer bufferC = createReadBuffer(c);
-
-      List<Double> logTimes = new ArrayList<>();
-      try ( MemoryStack stack = stackPush() ) {
-
-        int argIndex = 0;
-        CyCLKernel cyKernel = program.getKernel("BenchmarkKernel");
-        long kernel = cyKernel.getKernel();
-
-        String kernelName = cyKernel.getKernelInfoStringUTF8(CL10.CL_KERNEL_FUNCTION_NAME);
-        int kernelArgs = cyKernel.getKernelInfoInt(CL10.CL_KERNEL_NUM_ARGS);
-
-        // Warm up
-        cyKernel.execute(new long[] { n }, null,
-                           bufferA,
-                           bufferB,
-                           bufferC,
-                           n);
-
-        bufferC.getFromDevice(c);
-        clFinish(context.getQueue());
-
-        // Benchmark
-        for (int i = 0; i < 4; i++)
-        {
-          long timeStart = System.nanoTime();
-
-          int benchN = 1 << (10 + i);
-
-          if(!useOffsets) {
-            program.getKernel("BenchmarkKernel").execute(new long[] { benchN }, null,
-                               bufferA,
-                               bufferB,
-                               bufferC,
-                               benchN);
-          } else {
-            for(int offset = 0; offset < benchN; offset += 128)
-            {
-              program.getKernel("BenchmarkKernel").executeWithOffset(new long[] { benchN }, null, new long[] {offset},
-                                bufferA,
-                                bufferB,
-                                bufferC,
-                                benchN);
-            }
-          }
-
-
-          CL10.clFinish(context.getQueue());
-
-          long timeStop = System.nanoTime();
-          logTimes.add(Math.log((double)(timeStop - timeStart) * 1e-9));
-        }
-
-        // Get back the result to check its correctness
-        bufferC.getFromDevice(c);
-
-        for (int i = 0; i < c.length; i++)
-        {
-          if (c[i] != Math.max(0, i - 1)) {
-            System.out.println("OpenCL benchmark produced wrong value for "+i+".  Expected "+Math.max(0,i-1)+" but got "+c[i]);
-            throw new CyCLException("OpenCL benchmark produced wrong value for "+i+".  Expected "+Math.max(0,i-1)+" but got "+c[i]);
-          }
-        }
-
-      } finally {
-          bufferA.free();
-          bufferB.free();
-          bufferC.free();
+      // Get back the result to check its correctness
+      buffers.get(2).getFromDevice(c);
+      for (int i = 0; i < n; i++)
+      {
+        if (c[i] != Math.max(0, i - 1))
+          throw new CyCLException("OpenCL benchmark produced wrong value for "+i+".  Expected "+Math.max(0,i-1)+" but got "+c[i]);
       }
 
-      double diffsum = 0.0;
-      for (int i = 0; i < logTimes.size() - 1; i++)
-        diffsum += logTimes.get(i + 1) - logTimes.get(i);
-      diffsum /= (double)(logTimes.size() - 1);
-
-      return Math.exp(diffsum);
-    } catch (CyCLException ex) {
-      //just rethrow
-      ex.printStackTrace();
-      throw ex;
-    } catch (Exception ex) {
-      ex.printStackTrace();
-      throw new CyCLException("Error running benchmark", ex);
-    } finally {
-      program.finalize();
+      return best;
     }
-
+    catch (IOException e)
+    {
+      throw new CyCLException("Could not read the benchmark program.", e);
+    }
+    finally
+    {
+      for (CyCLBuffer buffer : buffers)
+        buffer.free();
+      if (program != null)
+        program.finalize();
+    }
   }
 
   /***
@@ -422,7 +374,11 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public Boolean hasProgram(String name)
     {
-      return programs.containsKey(name);
+      synchronized (programs)
+      {
+        getContext(); // This removes them if they can't be used any more
+        return programs.containsKey(name);
+      }
     }
 
     /***
@@ -433,10 +389,11 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLProgram getProgram(String name)
     {
-      if (!hasProgram(name))
-        return null;
-      else
+      synchronized (programs)
+      {
+        getContext(); // This removes them if they can't be used any more
         return programs.get(name);
+      }
     }
 
     /***
@@ -450,20 +407,25 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLProgram addProgram(String name, String[] programSources, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
     {
-      if (hasProgram(name))
-        return getProgram(name);
+      // Locked while it's being built, so that two threads can't both build it
+      synchronized (programs)
+      {
+        CyCLProgramImpl program = (CyCLProgramImpl)getProgram(name);
+        if (program == null)
+        {
+          program = new CyCLProgramImpl(getContext(), this, programSources, kernelNames, getAllDefines(defines), silentCompilation);
+          programs.put(name, program);
+        }
+        return program;
+      }
+    }
 
-      HashMap<String, String> alldefines = getDeviceSpecificDefines();
+    private HashMap<String, String> getAllDefines(HashMap<String, String> defines)
+    {
+      HashMap<String, String> allDefines = getDeviceSpecificDefines();
       if (defines != null)
-        alldefines.putAll(defines);
-
-      CyCLProgram added;
-      added = new CyCLProgramImpl(context, this, programSources, kernelNames, alldefines, silentCompilation);
-
-      programs.put(name, added);
-
-      return added;
-
+        allDefines.putAll(defines);
+      return allDefines;
     }
 
     /***
@@ -491,24 +453,20 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLProgram addProgram(String name, URL resourcePath, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
     {
-      if (hasProgram(name))
-        return getProgram(name);
-
-    try
-    {
-        InputStream programTextStream = resourcePath.openStream();
-        Scanner programTextScanner = new Scanner(programTextStream, "UTF-8");
-        String programText = programTextScanner.useDelimiter("\\Z").next();
-        programTextScanner.close();
-          programTextStream.close();
-
-          return addProgram(name, new String[]{programText}, kernelNames, defines, silentCompilation);
-    }
-    catch (IOException ex)
-    {
-      throw new CyCLException("Error reading OpenCL program.", ex);
+      CyCLProgram program = getProgram(name);
+      return program != null ? program : addProgram(name, readProgram(resourcePath), kernelNames, defines, silentCompilation);
     }
 
+    private static String readProgram(URL resourcePath)
+    {
+      try
+      {
+        return CyCLProgramImpl.read(resourcePath);
+      }
+      catch (IOException e)
+      {
+        throw new CyCLException("Error reading OpenCL program.", e);
+      }
     }
 
     /***
@@ -522,35 +480,16 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLProgram forceAddProgram(String name, URL resourcePath, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
     {
-      if (hasProgram(name))
+      String source = readProgram(resourcePath);
+      synchronized (programs)
       {
-        try
-        {
-          CyCLProgramImpl prog = (CyCLProgramImpl)getProgram(name);
-          prog.finalize();
-        }
-      catch (Throwable e)  { }
-        programs.remove(name);
+        // The old one is kept if there's a problem with the new one
+        CyCLProgramImpl added = new CyCLProgramImpl(getContext(), this, source, kernelNames, getAllDefines(defines), silentCompilation);
+        CyCLProgramImpl old = programs.put(name, added);
+        if (old != null)
+          old.finalize();
+        return added;
       }
-
-      HashMap<String, String> alldefines = getDeviceSpecificDefines();
-      if (defines != null)
-        for (Entry<String, String> entry : defines.entrySet())
-          alldefines.put(entry.getKey(), entry.getValue());
-
-      CyCLProgram added;
-      try
-      {
-        added = new CyCLProgramImpl(context, this, resourcePath, kernelNames, alldefines, silentCompilation);
-      }
-      catch (Exception e)
-      {
-        throw new RuntimeException();
-      }
-
-      programs.put(name, added);
-
-      return added;
     }
 
     /***
@@ -575,19 +514,19 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public void finishQueue()
     {
-      CL10.clFinish(context.getQueue());
+      getContext().finish();
     }
 
     /***
      * Allocates memory on this device without filling it with any data.
-     * This assumes it's going to be a read buffer!!
+     * Kernels can both read it and write to it.
      * @param type Buffer element type
      * @param elements Number of elements
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(Class<?> type, int elements)
     {
-      return new CyCLBufferImpl(context, type, elements, CL10.CL_MEM_READ_ONLY);
+      return new CyCLBufferImpl(getContext(), type, elements);
     }
 
     /***
@@ -599,7 +538,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(Class<?> type, int elements, int bits)
     {
-      return new CyCLBufferImpl(context, type, elements, bits);
+      return new CyCLBufferImpl(getContext(), type, elements, bits);
     }
 
     /***
@@ -609,7 +548,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(byte[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -618,7 +557,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(byte[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(byte.class, data.length);
     }
 
     /***
@@ -627,7 +566,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(byte[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_USE_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -638,7 +577,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(byte[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
     /***
@@ -648,7 +587,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(short[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -657,7 +596,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(short[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(short.class, data.length);
     }
 
     /***
@@ -666,7 +605,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(short[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_USE_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -677,7 +616,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(short[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
     /***
@@ -687,7 +626,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(int[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -696,7 +635,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(int[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(int.class, data.length);
     }
 
     /***
@@ -715,7 +654,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(int[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
     /***
@@ -725,7 +664,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(long[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -734,7 +673,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(long[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(long.class, data.length);
     }
 
     /***
@@ -743,7 +682,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(long[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_USE_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -754,7 +693,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(long[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
     /***
@@ -764,7 +703,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(float[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -773,7 +712,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(float[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(float.class, data.length);
     }
 
     /***
@@ -782,7 +721,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(float[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_WRITE| CL10.CL_MEM_USE_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -793,7 +732,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(float[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
     /***
@@ -803,7 +742,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createWriteBuffer(double[] data) {
-      return createBuffer(data, CL10.CL_MEM_WRITE_ONLY | CL10.CL_MEM_COPY_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -812,7 +751,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createReadBuffer(double[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_ONLY);
+      return createBuffer(double.class, data.length);
     }
 
     /***
@@ -821,7 +760,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      * @return CyCLBuffer object with a pointer to the allocated memory
      */
     public CyCLBuffer createBuffer(double[] data) {
-      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_USE_HOST_PTR);
+      return createBuffer(data, CL10.CL_MEM_READ_WRITE | CL10.CL_MEM_COPY_HOST_PTR);
     }
 
     /***
@@ -832,7 +771,7 @@ public class CyCLDeviceImpl implements CyCLDevice
      */
     public CyCLBuffer createBuffer(double[] data, int bits)
     {
-      return new CyCLBufferImpl(context, data, bits);
+      return new CyCLBufferImpl(getContext(), data, bits);
     }
 
   @Override
@@ -867,35 +806,16 @@ public class CyCLDeviceImpl implements CyCLDevice
   @Override
   protected void finalize()
   {
-    try
-    {
-      if(finalized)
-        return;
+    if (finalized)
+      return;
+    finalized = true;
 
-      if(programs != null)
-      {
-        for(Entry<String, CyCLProgram> entry : programs.entrySet())
-        {
-          if(entry.getValue() != null)
-          {
-            CyCLProgramImpl prog = (CyCLProgramImpl)entry.getValue();
-            prog.finalize();
-          }
-        }
-      }
-
-      if(context != null)
-      {
-        ((CyCLContextImpl)context).finalize();
-      }
-
-      finalized = true;
-    }
-    catch (Throwable exc)
-    {
-      System.out.println("Could not finalize CyCLDevice " + name + ": " + exc.getMessage());
-      throw new RuntimeException("Could not finalize CyCLDevice object.", exc);
-    }
+    // This is also used if the constructor failed
+    if (programs != null)
+      for (CyCLProgramImpl program : programs.values())
+        program.finalize();
+    if (context != null)
+      context.finalize();
   }
 
   /***
@@ -909,75 +829,78 @@ public class CyCLDeviceImpl implements CyCLDevice
   }
 
   /***
-   * Initializes all devices present in the system, removes duplicates
-   * (same device, different platforms), and returns them as a list.
+   * Initializes all devices present in the system and returns them as a list, with the preferred one first.
+   * If there isn't one, or it isn't available any more, the fastest is first. Devices that don't work are left out.
    *
+   * @param preferredDevice the name of the preferred device, which can be empty
    * @return List of all initialized devices
    */
-    public static List<CyCLDevice> getAll(final String preferredDevice)
+  public static List<CyCLDevice> getAll(final String preferredDevice)
+  {
+    List<CyCLDeviceImpl> devices = new ArrayList<>();
+    for (CyCLPlatform platform : CyCLPlatformImpl.getPlatforms())
     {
-      List<CyCLDevice> devices = new ArrayList<>();
-      Exception savedException = null;
-
-        System.out.println("Got "+CyCLPlatformImpl.getPlatforms().size()+" platforms");
-        for(CyCLPlatform platform : CyCLPlatformImpl.getPlatforms())
-        {
-          if (POCL_PLATFORM_NAME.equals(platform.getName()) && !isSignalChainingEnabled())
-          {
-            System.out.println("Skipping OpenCL platform "+platform.getName()+": it can crash Java unless libjsig is preloaded");
-            continue;
-          }
-
-          try {
-            long[] ids = platform.getDevices(CL10.CL_DEVICE_TYPE_ALL);
-            if (ids == null)
-              continue; // No devices for this platform
-                        //
-            System.out.println("Got "+ids.length+" devices");
-
-            for(long id : ids)
-            {
-              try
-              {
-                CyCLDeviceImpl newDevice = new CyCLDeviceImpl(id, platform, preferredDevice.equals("")); // Benchmark only if there is no preferred device.
-                devices.add(newDevice);
-              }
-              catch (Exception e1)
-              {
-                // We may have a device that is mis-behaving, but we should still keep on trying
-                savedException = e1;
-                e1.printStackTrace();
-                throw new CyCLException(e1);
-              }
-            }
-          } catch (Exception e) {
-            e.printStackTrace();
-          }
-        }
-
-        if (devices.size() == 0 && savedException != null) {
-          savedException.printStackTrace();
-          throw new CyCLException(savedException);
-        }
-
-      final class DeviceComparator implements Comparator<CyCLDevice>
+      if (POCL_PLATFORM_NAME.equals(platform.getName()) && !isSignalChainingEnabled())
       {
-          @Override
-          public int compare(CyCLDevice o1, CyCLDevice o2)
-          {
-            if (o1.getName().equals(preferredDevice))
-              return -1;
-            else {
-              double score1 = ((CyCLDeviceImpl)o1).benchmarkScore;
-              double score2 = ((CyCLDeviceImpl)o2).benchmarkScore;
-              return Double.compare(score1, score2);
-            }
-          }
+        logger.info("Skipping OpenCL platform "+platform.getName()+": it can crash Java unless libjsig is preloaded");
+        continue;
       }
-      devices.sort(new DeviceComparator());
 
-      return devices;
+      try
+      {
+        long[] ids = platform.getDevices(CL10.CL_DEVICE_TYPE_ALL);
+        if (ids == null)
+          continue; // No devices for this platform
+
+        for (long id : ids)
+        {
+          try
+          {
+            devices.add(new CyCLDeviceImpl(id, platform));
+          }
+          catch (RuntimeException e)
+          {
+            // We may have a device that is mis-behaving, but we should still keep on trying
+            logger.warn("Skipping an OpenCL device from "+platform.getName()+" that isn't working", e);
+          }
+        }
+      }
+      catch (RuntimeException e)
+      {
+        // Some drivers do this if they don't support any of the hardware
+        logger.info("Skipping OpenCL platform "+platform.getName()+": "+e.getMessage());
+      }
     }
+
+    for (CyCLDeviceImpl device : devices)
+    {
+      if (device.getName().equals(preferredDevice))
+      {
+        devices.remove(device);
+        devices.add(0, device);
+        return new ArrayList<>(devices);
+      }
+    }
+
+    // Even if there's only one, this checks that it works
+    devices.removeIf(device -> {
+      try
+      {
+        device.benchmarkScore = device.performBenchmark(false);
+        logger.debug("OpenCL benchmark for "+device.getName()+": "+device.benchmarkScore+" seconds");
+        return false;
+      }
+      catch (RuntimeException e)
+      {
+        logger.warn("Skipping OpenCL device "+device.getName()+" because it isn't working", e);
+        device.finalize();
+        return true;
+      }
+    });
+    devices.sort(Comparator.comparingDouble(device -> device.benchmarkScore));
+
+    return new ArrayList<>(devices);
+  }
 
     int getDeviceInfoInt(int param_name) {
         try (MemoryStack stack = stackPush()) {
@@ -1010,9 +933,9 @@ public class CyCLDeviceImpl implements CyCLDevice
 
             int size = (int)pp.get(0);
 
-            LongBuffer buffer = stack.mallocLong(size);
+            LongBuffer buffer = stack.mallocLong(size / Long.BYTES);
             CyCLUtils.checkCLError(clGetDeviceInfo(this.device, param_name, buffer, null));
-            long[] ret = new long[size];
+            long[] ret = new long[buffer.remaining()];
             buffer.get(ret);
             return ret;
         }

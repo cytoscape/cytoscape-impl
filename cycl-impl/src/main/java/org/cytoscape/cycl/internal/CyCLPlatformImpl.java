@@ -1,133 +1,118 @@
 package org.cytoscape.cycl.internal;
 
-import org.cytoscape.cycl.CyCLPlatform;
-
-import org.lwjgl.*;
-import org.lwjgl.opencl.*;
-import org.lwjgl.opencl.KHRICD.*;
-import org.lwjgl.system.*;
-
-import static org.lwjgl.opencl.CL11.*;
-import static org.lwjgl.system.MemoryStack.*;
+import static org.lwjgl.opencl.CL10.*;
+import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.*;
 
-import java.nio.*;
-import java.util.concurrent.*;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.cytoscape.application.CyUserLog;
+import org.cytoscape.cycl.CyCLPlatform;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.opencl.CL;
+import org.lwjgl.opencl.CLCapabilities;
+import org.lwjgl.system.MemoryStack;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 class CyCLPlatformImpl implements CyCLPlatform {
-  static List<CyCLPlatform> allPlatforms = null;
+  private static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
 
-  long cl_platform_id;
-  CLCapabilities capabilities = null;
-  String name = null;
-  MemoryStack stack;
-  PointerBuffer ctxProps = null;
+  // Returned by the OpenCL loader if there aren't any drivers
+  private static final int CL_PLATFORM_NOT_FOUND_KHR = -1001;
 
-  long[] device_ids = null;
+  private static List<CyCLPlatform> allPlatforms = null;
+
+  private final long cl_platform_id;
+  private final String name;
+  private CLCapabilities capabilities = null;
 
   public CyCLPlatformImpl(long platform) {
     this.cl_platform_id = platform;
-    stack = stackPush();
-    name = this.getPlatformInfoStringUTF8(CL10.CL_PLATFORM_NAME);
+    name = this.getPlatformInfoStringUTF8(CL_PLATFORM_NAME);
   }
+
+  long getId() { return cl_platform_id; }
 
   public String getName() { return name; }
 
-  public CLCapabilities getCapabilities() {
-    if (capabilities != null) return capabilities;
-
-    capabilities = CL.createPlatformCapabilities(cl_platform_id);
+  public synchronized CLCapabilities getCapabilities() {
+    if (capabilities == null)
+      capabilities = CL.createPlatformCapabilities(cl_platform_id);
     return capabilities;
   }
 
-  public PointerBuffer getContextProps() {
-    // if (ctxProps != null) return ctxProps;
-
-    ctxProps = stack.mallocPointer(3);
-    ctxProps
-      .put(0, CL_CONTEXT_PLATFORM)
-      .put(1, cl_platform_id)
-      .put(2, NULL);
-
-    // System.out.println("contextProps limit = "+ctxProps.limit());
-    // System.out.println("Terminator = "+(ctxProps.get(ctxProps.limit() - 1) == NULL));
-
-    return ctxProps;
-
-  }
-
   public long[] getDevices(int type) {
-    if (device_ids != null)
-      return device_ids;
-
-    try {
-      IntBuffer pi = stack.mallocInt(1);
+    try (MemoryStack stack = stackPush()) {
+      IntBuffer pi = stack.callocInt(1);
 
       // Get the number of devices
-      CyCLUtils.checkCLError(clGetDeviceIDs(cl_platform_id, type, null, pi));
+      int errcode = clGetDeviceIDs(cl_platform_id, type, null, pi);
+      if (errcode == CL_DEVICE_NOT_FOUND || (errcode == CL_SUCCESS && pi.get(0) == 0))
+        return null;
+      CyCLUtils.checkCLError(errcode, "clGetDeviceIDs");
 
       PointerBuffer devices = stack.mallocPointer(pi.get(0));
-      CyCLUtils.checkCLError(clGetDeviceIDs(cl_platform_id, type, devices, (IntBuffer)null));
+      CyCLUtils.checkCLError(clGetDeviceIDs(cl_platform_id, type, devices, (IntBuffer)null), "clGetDeviceIDs");
 
-      device_ids = new long[pi.get(0)];
-      for (int d = 0; d < devices.capacity(); d++) { device_ids[d] = devices.get(d); }
-    } catch (Exception e) {
-      // Assume this platform doesn't have devices
-      device_ids = null;
+      long[] device_ids = new long[devices.capacity()];
+      devices.get(device_ids);
+      return device_ids;
     }
-    return device_ids;
   }
 
   public String getPlatformInfoStringASCII(int param_name) {
-    try (MemoryStack stack = stackPush()) {
-      PointerBuffer pp = stack.mallocPointer(1);
-      CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, (ByteBuffer)null, pp));
-      int bytes = (int)pp.get(0);
-
-      ByteBuffer buffer = stack.malloc(bytes);
-      CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, buffer, null));
-
-      return memASCII(buffer, bytes - 1);
-      }
+    return getPlatformInfoStringUTF8(param_name); // ASCII is a subset of UTF8
   }
 
   public String getPlatformInfoStringUTF8(int param_name) {
     try (MemoryStack stack = stackPush()) {
       PointerBuffer pp = stack.mallocPointer(1);
-      CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, (ByteBuffer)null, pp));
+      CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, (ByteBuffer)null, pp), "clGetPlatformInfo");
       int bytes = (int)pp.get(0);
+      if (bytes <= 1)
+        return "";
 
-      ByteBuffer buffer = stack.malloc(bytes);
-      CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, buffer, null));
-
-      return memUTF8(buffer, bytes - 1);
+      // Not from the stack, because the list of extensions can be long
+      ByteBuffer buffer = memAlloc(bytes);
+      try {
+        CyCLUtils.checkCLError(clGetPlatformInfo(cl_platform_id, param_name, buffer, null), "clGetPlatformInfo");
+        return memUTF8(buffer, bytes - 1);
+      } finally {
+        memFree(buffer);
+      }
     }
   }
 
-  public static List<CyCLPlatform> getPlatforms() {
+  /** @return all of the platforms, which can be an empty list */
+  public static synchronized List<CyCLPlatform> getPlatforms() {
     if (allPlatforms != null) return allPlatforms;
 
-    MemoryStack mstack = stackPush();
-    IntBuffer pi = mstack.mallocInt(1);
-    CyCLUtils.checkCLError(clGetPlatformIDs(null, pi));
-    if (pi.get(0) == 0) {
-      throw new RuntimeException("No OpenCL platforms found");
+    List<CyCLPlatform> found = new ArrayList<>();
+    try (MemoryStack stack = stackPush()) {
+      IntBuffer pi = stack.callocInt(1);
+      int errcode = clGetPlatformIDs(null, pi);
+      if (errcode != CL_PLATFORM_NOT_FOUND_KHR)
+        CyCLUtils.checkCLError(errcode, "clGetPlatformIDs");
+
+      if (errcode == CL_SUCCESS && pi.get(0) > 0) {
+        PointerBuffer platforms = stack.mallocPointer(pi.get(0));
+        CyCLUtils.checkCLError(clGetPlatformIDs(platforms, (IntBuffer)null), "clGetPlatformIDs");
+
+        for (int p = 0; p < platforms.capacity(); p++) {
+          try {
+            found.add(new CyCLPlatformImpl(platforms.get(p)));
+          } catch (RuntimeException e) {
+            logger.warn("Skipping an OpenCL platform that isn't working", e);
+          }
+        }
+      }
     }
 
-    System.out.println("Found "+pi.get(0)+" platforms");
-
-    PointerBuffer platforms = mstack.mallocPointer(pi.get(0));
-    CyCLUtils.checkCLError(clGetPlatformIDs(platforms, (IntBuffer)null));
-
-    allPlatforms = new ArrayList<CyCLPlatform>();
-
-    for (int p = 0; p < platforms.capacity(); p++) {
-      allPlatforms.add(new CyCLPlatformImpl(platforms.get(p))); 
-    }
+    allPlatforms = found;
     return allPlatforms;
   }
-
-
 }

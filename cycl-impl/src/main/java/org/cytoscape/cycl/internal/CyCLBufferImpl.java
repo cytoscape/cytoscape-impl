@@ -1,16 +1,20 @@
 package org.cytoscape.cycl.internal;
 
+import static org.lwjgl.opencl.CL10.*;
+import static org.lwjgl.system.MemoryStack.stackPush;
+import static org.lwjgl.system.MemoryUtil.memSet;
+
+import java.lang.ref.Reference;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+
 import org.cytoscape.cycl.CyCLBuffer;
 import org.cytoscape.cycl.CyCLContext;
+import org.cytoscape.cycl.CyCLException;
 import org.cytoscape.cycl.Sizeof;
-
-import java.nio.*;
-
-import org.lwjgl.opencl.*;
+import org.cytoscape.cycl.internal.CyCLContextImpl.Staging;
 import org.lwjgl.BufferUtils;
-
-import static org.lwjgl.opencl.CL11.*;
-import static org.lwjgl.system.MemoryUtil.*;
+import org.lwjgl.system.MemoryStack;
 
 /***
  * Provides functionality associated with an OpenCL memory object.
@@ -20,11 +24,25 @@ import static org.lwjgl.system.MemoryUtil.*;
  */
 public class CyCLBufferImpl implements CyCLBuffer 
 {
-  private CyCLContext context;
-  private Class<?> type;
-  private int elements;
-  private long memObject;
+  /** The flags that can be used as they are. See {@link #create} */
+  private static final long USABLE_FLAGS = ~(long)(CL_MEM_READ_ONLY | CL_MEM_WRITE_ONLY | CL_MEM_READ_WRITE |
+                                                   CL_MEM_USE_HOST_PTR | CL_MEM_COPY_HOST_PTR);
+
+  /** Copies elements between an array and the start of a native buffer */
+  private interface Copier
+  {
+    void copy(ByteBuffer buffer, int position, int length);
+  }
+
+  private final CyCLContextImpl context;
+  private final Class<?> type;
+  private final int elements;
+  private final long memObject;
+
+  // Only created if it's asked for
   private ByteBuffer buffer;
+  private boolean bufferIsOld;
+
   private boolean finalized;
 
   /***
@@ -36,83 +54,103 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public CyCLBufferImpl(CyCLContext context, Class<?> type, int elements)
   {
-    this.context = context;
-    this.type = type;
-    this.elements = elements;
-
-    // Create the buffer
-    buffer = BufferUtils.createByteBuffer(sizeInBytes());
+    this(context, type, elements, CL_MEM_READ_WRITE);
   }
 
-  // Create read buffer
+  /***
+   * Allocates [sizeof(type) * elements] bytes in device memory. It's only cleared if the bits include
+   * CL_MEM_USE_HOST_PTR or CL_MEM_COPY_HOST_PTR.
+   */
   public CyCLBufferImpl(CyCLContext context, Class<?> type, int elements, int bits) {
-    this(context, type, elements);
-    createClBuffer(bits);
+    this(context, type, elements, (bits & (CL_MEM_USE_HOST_PTR | CL_MEM_COPY_HOST_PTR)) == 0 ? null :
+         (to, at, n) -> memSet(to, 0), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, byte[] data, int bits)
   {
-    this(context, byte.class, data.length);
-  
-    // Load the buffer
-    buffer.put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, byte.class, data.length, (to, at, n) -> to.put(data, at, n), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, short[] data, int bits)
   {
-    this(context, short.class, data.length);
-    buffer.asShortBuffer().put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, short.class, data.length, (to, at, n) -> to.asShortBuffer().put(data, at, n), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, int[] data, int bits)
   {
-    this(context, int.class, data.length);
-
-    // Create the buffer
-    buffer = BufferUtils.createByteBuffer(sizeInBytes());
-
-    // Load the buffer
-    buffer.asIntBuffer().put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, int.class, data.length, (to, at, n) -> to.asIntBuffer().put(data, at, n), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, long[] data, int bits)
   {
-    this(context, long.class, data.length);
-
-    // Load the buffer
-    buffer.asLongBuffer().put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, long.class, data.length, (to, at, n) -> to.asLongBuffer().put(data, at, n), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, float[] data, int bits)
   {
-    this(context, float.class, data.length);
-    buffer.asFloatBuffer().put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, float.class, data.length, (to, at, n) -> to.asFloatBuffer().put(data, at, n), bits);
   }
 
   public CyCLBufferImpl(CyCLContext context, double[] data, int bits)
   {
-    this(context, double.class, data.length);
-    buffer.asDoubleBuffer().put(data);
-    buffer.rewind();
-
-    createClBuffer(bits);
+    this(context, double.class, data.length, (to, at, n) -> to.asDoubleBuffer().put(data, at, n), bits);
   }
 
+  private CyCLBufferImpl(CyCLContext context, Class<?> type, int elements, Copier initialData, int bits)
+  {
+    this.context = (CyCLContextImpl)context;
+    this.type = type;
+    this.elements = elements;
+
+    long size = (long)elementSize() * elements;
+    if (elements < 0 || size > Integer.MAX_VALUE)
+    {
+      finalized = true;
+      throw new CyCLException("An OpenCL buffer can't have " + elements + " elements of " + elementSize() + " bytes");
+    }
+
+    long newObject = 0;
+    try
+    {
+      newObject = create(context, size, bits);
+    }
+    finally
+    {
+      if (newObject == 0)
+        finalized = true;
+    }
+    memObject = newObject;
+
+    if (initialData != null)
+    {
+      try
+      {
+        write(initialData, elements, 0);
+      }
+      catch (RuntimeException e)
+      {
+        finalize();
+        throw e;
+      }
+    }
+  }
+
+  /**
+   * The flags for read only, write only and host memory are ignored. OpenCL's "read only" is for memory that kernels
+   * don't write to, but "read buffers" here are the ones that kernels do write to, and some devices enforce it. Host
+   * memory is copied instead of shared, because kernels can be much slower if they need to use it.
+   */
+  private static long create(CyCLContext context, long size, int bits)
+  {
+    try (MemoryStack stack = stackPush())
+    {
+      IntBuffer errcode = stack.callocInt(1);
+      long object = clCreateBuffer(context.getContext(), (bits & USABLE_FLAGS) | CL_MEM_READ_WRITE,
+                                   Math.max(size, 1), errcode); // OpenCL doesn't allow empty buffers
+      CyCLUtils.checkCLError(errcode.get(0), "clCreateBuffer for " + size + " bytes");
+      return object;
+    }
+  }
 
   /***
    * Returns the number of bytes associated with the CyCLBuffer's element type.
@@ -121,7 +159,6 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public int elementSize()
   {
-    // if(type.equals(char.class))
     if(type == char.class)
       return Sizeof.cl_char;
     else if(type == byte.class)
@@ -150,6 +187,113 @@ public class CyCLBufferImpl implements CyCLBuffer
     return elementSize() * elements;
   }
 
+  /**
+   * Copies an array to the device. It's copied through native memory in parts, which is several times faster than
+   * giving a large array to the driver, and doesn't need native memory for all of it. While one half of the native
+   * memory is being filled, the other is being sent.
+   */
+  private void write(Copier copier, int length, int elementSize, long offset)
+  {
+    long object = checkRange((long)length * elementSize, offset);
+    Staging staging = context.takeStaging();
+    try
+    {
+      int step = Staging.SIZE / 2 / elementSize;
+      int half = 0;
+      for (int at = 0; at < length; at += step)
+      {
+        int n = Math.min(step, length - at);
+        ByteBuffer part = getHalf(staging, half, n * elementSize);
+        copier.copy(part, at, n);
+        part.rewind();
+
+        if (at > 0)
+          context.finish(); // The other half will be used next
+        context.check(clEnqueueWriteBuffer(context.getQueue(), object, at + n == length, offset + (long)at * elementSize,
+                                           part, null, null), "clEnqueueWriteBuffer");
+        clFlush(context.getQueue());
+        half = 1 - half;
+      }
+      setBufferIsOld();
+    }
+    finally
+    {
+      release(staging);
+    }
+  }
+
+  private void write(Copier copier, int length, long offset)
+  {
+    write(copier, length, elementSize(), offset);
+  }
+
+  /** Copies an array from the device, in the same way as {@link #write} */
+  private void read(Copier copier, int length, int elementSize, long offset)
+  {
+    long object = checkRange((long)length * elementSize, offset);
+    Staging staging = context.takeStaging();
+    try
+    {
+      int step = Staging.SIZE / 2 / elementSize;
+      int half = 0;
+      ByteBuffer part = enqueueRead(object, staging, half, 0, length, step, elementSize, offset);
+      for (int at = 0; at < length; at += step)
+      {
+        context.finish();
+        half = 1 - half;
+        ByteBuffer next = enqueueRead(object, staging, half, at + step, length, step, elementSize, offset);
+        copier.copy(part, at, Math.min(step, length - at));
+        part = next;
+      }
+      setBufferIsOld();
+    }
+    finally
+    {
+      release(staging);
+    }
+  }
+
+  private ByteBuffer enqueueRead(long object, Staging staging, int half, long at, int length, int step,
+                                 int elementSize, long offset)
+  {
+    if (at >= length)
+      return null;
+    ByteBuffer part = getHalf(staging, half, (int)Math.min(step, length - at) * elementSize);
+    context.check(clEnqueueReadBuffer(context.getQueue(), object, false, offset + at * elementSize, part, null, null),
+                  "clEnqueueReadBuffer");
+    clFlush(context.getQueue());
+    return part;
+  }
+
+  private static ByteBuffer getHalf(Staging staging, int half, int bytes)
+  {
+    ByteBuffer part = staging.buffer.duplicate().order(staging.buffer.order());
+    part.position(half * (Staging.SIZE / 2)).limit(half * (Staging.SIZE / 2) + bytes);
+    return part.slice().order(staging.buffer.order());
+  }
+
+  private void release(Staging staging)
+  {
+    // If there was an exception, the device could still be using it
+    clFinish(context.getQueue());
+    context.returnStaging(staging);
+    Reference.reachabilityFence(this);
+  }
+
+  private long checkRange(long bytes, long offset)
+  {
+    if (offset < 0 || bytes < 0 || offset + bytes > sizeInBytes())
+      throw new CyCLException("Can't copy " + bytes + " bytes at offset " + offset + " of an OpenCL buffer with " +
+                              sizeInBytes() + " bytes");
+    return getUsableMemObject();
+  }
+
+  /** The length was ignored before, so some apps might use one that's too large, such as the size in bytes */
+  private static int getLength(int length, int arrayLength)
+  {
+    return Math.min(length, arrayLength);
+  }
+
   /***
    * Copies data from host to device memory.
    * 
@@ -159,10 +303,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(byte[] data, int length, int offset)
   {
-    buffer.put(data);
-    buffer.rewind();
-    CL10.clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null);
-    CL10.clFinish(context.getQueue());
+    write((to, at, n) -> to.put(data, at, n), getLength(length, data.length), Byte.BYTES, offset);
   }
 
   /***
@@ -174,10 +315,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(short[] data, int length, int offset)
   {
-    buffer.asShortBuffer().put(data);
-    buffer.rewind();
-    CL10.clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, data, null, null);
-    CL10.clFinish(context.getQueue());
+    write((to, at, n) -> to.asShortBuffer().put(data, at, n), getLength(length, data.length), Short.BYTES, offset);
   }
 
   /***
@@ -189,10 +327,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(int[] data, int length, int offset)
   {
-    buffer.asIntBuffer().put(data);
-    buffer.rewind();
-    CyCLUtils.checkCLError(clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null));
-    clFinish(context.getQueue());
+    write((to, at, n) -> to.asIntBuffer().put(data, at, n), getLength(length, data.length), Integer.BYTES, offset);
   }
 
   /***
@@ -204,10 +339,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(long[] data, int length, int offset)
   {
-    buffer.asLongBuffer().put(data);
-    buffer.rewind();
-    CL10.clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null);
-    CL10.clFinish(context.getQueue());
+    write((to, at, n) -> to.asLongBuffer().put(data, at, n), getLength(length, data.length), Long.BYTES, offset);
   }
 
   /***
@@ -219,10 +351,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(float[] data, int length, int offset)
   {
-    buffer.asFloatBuffer().put(data);
-    buffer.rewind();
-    CL10.clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, data, null, null);
-    CL10.clFinish(context.getQueue());
+    write((to, at, n) -> to.asFloatBuffer().put(data, at, n), getLength(length, data.length), Float.BYTES, offset);
   }
 
   /***
@@ -234,10 +363,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(double[] data, int length, int offset)
   {
-    buffer.asDoubleBuffer().put(data);
-    buffer.rewind();
-    CL10.clEnqueueWriteBuffer(context.getQueue(), memObject, true, (long)offset, data, null, null);
-    CL10.clFinish(context.getQueue());
+    write((to, at, n) -> to.asDoubleBuffer().put(data, at, n), getLength(length, data.length), Double.BYTES, offset);
   }
 
   /***
@@ -247,7 +373,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(byte[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
 
   /***
@@ -257,7 +383,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(short[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
 
   /***
@@ -267,7 +393,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(int[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
 
   /***
@@ -277,7 +403,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(long[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
 
   /***
@@ -287,7 +413,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(float[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
 
   /***
@@ -297,9 +423,9 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromHost(double[] data)
   {
-    setFromHost(data, sizeInBytes(), 0);
+    setFromHost(data, data.length, 0);
   }
-  
+
   /***
    * Copies data from another device buffer to this one.
    * 
@@ -310,7 +436,15 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void setFromDevice(CyCLBuffer src, long bytes, long offsetSrc, long offsetDst)
   {
-    CL10.clEnqueueCopyBuffer(context.getQueue(), src.getMemObject(), memObject, offsetSrc, offsetDst, bytes, null, null);
+    long to = checkRange(bytes, offsetDst);
+    long from = ((CyCLBufferImpl)src).checkRange(bytes, offsetSrc);
+    if (bytes == 0)
+      return;
+    context.check(clEnqueueCopyBuffer(context.getQueue(), from, to, offsetSrc, offsetDst, bytes, null, null),
+                  "clEnqueueCopyBuffer");
+    setBufferIsOld();
+    Reference.reachabilityFence(src);
+    Reference.reachabilityFence(this);
   }
 
   /***
@@ -323,8 +457,24 @@ public class CyCLBufferImpl implements CyCLBuffer
     setFromDevice(src, sizeInBytes(), 0, 0);
   }
 
-  public void getFromDevice(long offset) {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, offset, buffer, null, null), "clEnqueueReadBuffer");
+  /***
+   * Copies data from device memory to the start of the buffer returned by {@link #getBuffer}.
+   *
+   * @param offset Offset in bytes from the start of the device buffer
+   */
+  public synchronized void getFromDevice(long offset)
+  {
+    long object = checkRange(0, offset);
+    if (buffer == null)
+      buffer = BufferUtils.createByteBuffer(sizeInBytes());
+
+    ByteBuffer target = buffer.duplicate();
+    target.clear().limit((int)(sizeInBytes() - offset));
+    if (target.hasRemaining())
+      context.check(clEnqueueReadBuffer(context.getQueue(), object, true, offset, target, null, null),
+                    "clEnqueueReadBuffer");
+    bufferIsOld = false;
+    Reference.reachabilityFence(this);
   }
   
   /***
@@ -336,8 +486,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(byte[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.get(data);
+    read((from, at, n) -> from.get(data, at, n), getLength(length, data.length), Byte.BYTES, offset);
   }
 
   /***
@@ -349,8 +498,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(short[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.asShortBuffer().get(data);
+    read((from, at, n) -> from.asShortBuffer().get(data, at, n), getLength(length, data.length), Short.BYTES, offset);
   }
 
   /***
@@ -362,8 +510,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(int[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.asIntBuffer().get(data);
+    read((from, at, n) -> from.asIntBuffer().get(data, at, n), getLength(length, data.length), Integer.BYTES, offset);
   }
 
   /***
@@ -375,8 +522,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(long[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.asLongBuffer().get(data);
+    read((from, at, n) -> from.asLongBuffer().get(data, at, n), getLength(length, data.length), Long.BYTES, offset);
   }
 
   /***
@@ -388,8 +534,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(float[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.asFloatBuffer().get(data);
+    read((from, at, n) -> from.asFloatBuffer().get(data, at, n), getLength(length, data.length), Float.BYTES, offset);
   }
 
   /***
@@ -401,8 +546,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(double[] data, int length, int offset)
   {
-    CyCLUtils.checkCLError(CL10.clEnqueueReadBuffer(context.getQueue(), memObject, true, (long)offset, buffer, null, null), "clEnqueueReadBuffer");
-    buffer.asDoubleBuffer().get(data);
+    read((from, at, n) -> from.asDoubleBuffer().get(data, at, n), getLength(length, data.length), Double.BYTES, offset);
   }
 
   /***
@@ -412,7 +556,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(byte[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
   /***
@@ -422,7 +566,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(short[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
   /***
@@ -432,7 +576,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(int[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
   /***
@@ -442,7 +586,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(long[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
   /***
@@ -452,7 +596,7 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(float[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
   /***
@@ -462,21 +606,9 @@ public class CyCLBufferImpl implements CyCLBuffer
    */
   public void getFromDevice(double[] data)
   {
-    getFromDevice(data, sizeInBytes(), 0);
+    getFromDevice(data, data.length, 0);
   }
 
-  public void createClBuffer(int bits) {
-    // Queue it
-    IntBuffer errorBuffer = BufferUtils.createIntBuffer(1);
-    if ((bits & CL_MEM_READ_ONLY) != 0) {
-      memObject = CL10.clCreateBuffer(context.getContext(), bits, sizeInBytes(), errorBuffer);
-      CyCLUtils.checkCLError(errorBuffer.get(0), "clCreateBuffer");
-    } else {
-      memObject = CL10.clCreateBuffer(context.getContext(), bits, buffer, errorBuffer);
-      CyCLUtils.checkCLError(errorBuffer.get(0), "clCreateBuffer");
-    }
-  }
-  
   /***
    * Gets the underlying memory object.
    * 
@@ -486,15 +618,31 @@ public class CyCLBufferImpl implements CyCLBuffer
   {
     return memObject;
   }
+
+  /** Drivers can crash if they're given memory that has been released */
+  synchronized long getUsableMemObject()
+  {
+    if (finalized)
+      throw new CyCLException("The OpenCL buffer has been freed");
+    return memObject;
+  }
   
   /***
-   * Gets the underlying buffer.
+   * Gets a copy of the device memory. It's updated by {@link #getFromDevice(long)}, or by calling this
+   * again after copying data to or from an array.
    * 
    * @return ByteBuffer
    */
-  public ByteBuffer getBuffer()
+  public synchronized ByteBuffer getBuffer()
   {
+    if ((buffer == null || bufferIsOld) && !finalized)
+      getFromDevice(0);
     return buffer;
+  }
+
+  private synchronized void setBufferIsOld()
+  {
+    bufferIsOld = true;
   }
   
   /***
@@ -504,9 +652,6 @@ public class CyCLBufferImpl implements CyCLBuffer
   public void free()
   {
     this.finalize();
-		// We don't free memory created by BufferUtils. If we change to using
-		// MemoryUtil, we'll need to take this on
-    // memFree(buffer);
   }
   
   /***
@@ -514,27 +659,16 @@ public class CyCLBufferImpl implements CyCLBuffer
    * CyCLBuffer cannot be used anymore once this method has been executed.
    */
   @Override
-  protected void finalize() 
+  protected synchronized void finalize() 
   {
-    try
-    {
-      if(finalized)
-        return;
-      
-      CyCLUtils.checkCLError(CL10.clReleaseMemObject(memObject));
-      
-      finalized = true;
-      super.finalize();
-    } 
-    catch (Throwable exc) 
-    {       
-      System.out.println("Could not finalize CyCLBuffer size " + sizeInBytes() + ": " + exc.getMessage());
-      throw new RuntimeException("Could not finalize CyCLBuffer object.");
-    }
+    if(finalized)
+      return;
+    finalized = true;
+    clReleaseMemObject(memObject);
   }
 
   @Override
   public String toString() {
-    return "CyCLBuffer[type="+type.toString()+",size="+elements+",buffer="+buffer+"]";
+    return "CyCLBuffer[type="+type.toString()+",size="+elements+"]";
   }
 }

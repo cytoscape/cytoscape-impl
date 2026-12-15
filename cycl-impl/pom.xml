@@ -44,7 +44,7 @@
                   <Export-Package>!${bundle.namespace}.*</Export-Package>
                   <Private-Package>${bundle.namespace}.*</Private-Package>
                   <Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-                  <Embed-Dependency>*;scope=!provided</Embed-Dependency>
+                  <Embed-Dependency>*;scope=!provided|test</Embed-Dependency>
                   <!--Embed-Transitive>true</Embed-Transitive-->
                   <Import-Package>*;resolution:=optional</Import-Package>
                   <Import-Package>!sun.misc,!com.apple.eio,!net.java.games.input,!sun.reflect,*</Import-Package>
@@ -212,6 +212,15 @@
 			<optional>true</optional>
 		</dependency>
 		
+		<dependency>
+			<groupId>org.cytoscape</groupId>
+			<artifactId>application-api</artifactId>
+			<scope>provided</scope>
+		</dependency>
+		<dependency>
+			<groupId>junit</groupId>
+			<artifactId>junit</artifactId>
+		</dependency>
 		<!-- 3rd party libraries -->
 		<dependency>
 			<groupId>org.lwjgl</groupId>

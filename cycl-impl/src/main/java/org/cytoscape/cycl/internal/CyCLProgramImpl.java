@@ -1,17 +1,7 @@
 package org.cytoscape.cycl.internal;
 
-import org.cytoscape.cycl.CyCLContext;
-import org.cytoscape.cycl.CyCLDevice;
-import org.cytoscape.cycl.CyCLException;
-import org.cytoscape.cycl.CyCLKernel;
-import org.cytoscape.cycl.CyCLProgram;
-
-import org.lwjgl.*;
-import org.lwjgl.opencl.*;
-import org.lwjgl.system.*;
-
-import static org.lwjgl.opencl.CL11.*;
-import static org.lwjgl.system.MemoryStack.*;
+import static org.lwjgl.opencl.CL10.*;
+import static org.lwjgl.system.MemoryStack.stackPush;
 import static org.lwjgl.system.MemoryUtil.*;
 
 import java.io.IOException;
@@ -19,102 +9,112 @@ import java.io.InputStream;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.Hashtable;
+import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Scanner;
-import java.util.concurrent.*;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.cytoscape.application.CyUserLog;
+import org.cytoscape.cycl.CyCLContext;
+import org.cytoscape.cycl.CyCLDevice;
+import org.cytoscape.cycl.CyCLException;
+import org.cytoscape.cycl.CyCLKernel;
+import org.cytoscape.cycl.CyCLProgram;
+import org.lwjgl.PointerBuffer;
+import org.lwjgl.system.MemoryStack;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 
 public class CyCLProgramImpl implements CyCLProgram
 {
-  private Boolean finalized = false;
+  private static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
 
-  private long program;
-  private Hashtable<String, CyCLKernelImpl> kernels = new Hashtable<String, CyCLKernelImpl>();
-  private HashMap<String, String> defines;
+  private static final int MAX_LOG_IN_MESSAGE = 2000;
+
+  private boolean finalized = false;
+
+  private final long program;
+  private final Map<String, CyCLKernelImpl> kernels = new ConcurrentHashMap<>();
 
   public CyCLProgramImpl(CyCLContext context, CyCLDevice device, URL resourcePath, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation) throws IOException
   {
-      InputStream programTextStream = resourcePath.openStream();
-      Scanner programTextScanner = new Scanner(programTextStream, "UTF-8");
-      String programText = programTextScanner.useDelimiter("\\Z").next();
-      programTextScanner.close();
-      programTextStream.close();
-
-      prepareAndBuildProgram(context, device, new String[] {programText}, kernelNames, defines, silentCompilation);
+    this(context, device, read(resourcePath), kernelNames, defines, silentCompilation);
   }
 
   public CyCLProgramImpl(CyCLContext context, CyCLDevice device, String source, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
   {
-        prepareAndBuildProgram(context, device, new String[] {source}, kernelNames, defines, silentCompilation);
+    this(context, device, new String[] {source}, kernelNames, defines, silentCompilation);
   }
 
   public CyCLProgramImpl(CyCLContext context, CyCLDevice device, String sources[], String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
   {
-        prepareAndBuildProgram(context, device, sources, kernelNames, defines, silentCompilation);
+    long newProgram = NULL;
+    boolean built = false;
+    try (MemoryStack stack = stackPush())
+    {
+      IntBuffer errcode = stack.callocInt(1);
+      newProgram = clCreateProgramWithSource(context.getContext(), sources, errcode);
+      CyCLUtils.checkCLError(errcode.get(0), "clCreateProgramWithSource");
+
+      // There isn't a callback, so this doesn't return until the program has been built
+      int result = clBuildProgram(newProgram, device.getDevice(), getBuildOptions(defines), null, NULL);
+      if (result != CL_SUCCESS)
+      {
+        String log = getBuildLog(newProgram, device.getDevice());
+        if (!silentCompilation)
+          logger.error("Could not build an OpenCL program for " + device.getName() + ":\n" + log);
+        if (log.length() > MAX_LOG_IN_MESSAGE)
+          log = log.substring(0, MAX_LOG_IN_MESSAGE) + "...";
+        throw new CyCLException("Could not build the OpenCL program: " + CyCLUtils.getErrorName(result) + "\n" + log);
+      }
+      built = true;
+    }
+    finally
+    {
+      if (!built)
+      {
+        finalized = true;
+        if (newProgram != NULL)
+          clReleaseProgram(newProgram);
+      }
+    }
+    program = newProgram;
+
+    try
+    {
+      for (String kernelName : kernelNames)
+        kernels.put(kernelName, new CyCLKernelImpl((CyCLContextImpl)context, this, kernelName));
+    }
+    catch (RuntimeException e)
+    {
+      finalize();
+      throw e;
+    }
   }
 
-  private void prepareAndBuildProgram(CyCLContext context, CyCLDevice device, String[] sources, String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
+  static String read(URL resourcePath) throws IOException
   {
-    try {
-      this.defines = defines;
-      StringBuilder buildOptions = new StringBuilder();
-      if (defines != null)
-      {
-        for (Entry<String, String> entry : defines.entrySet()) {
-          if(entry.getValue() == null)
-          {
-            buildOptions.append(" -D").append(entry.getKey());
-          }
-          else
-          {
-            buildOptions.append(" -D").append(entry.getKey()).append("=").append(entry.getValue());
-          }
-        }
-      }
-
-      IntBuffer errorBuffer = BufferUtils.createIntBuffer(1);
-      //System.out.println("Sources = ["+String.join(",", sources)+"]");
-      //System.out.println("Context = "+context.getContext());
-      program = CL10.clCreateProgramWithSource(context.getContext(), sources, errorBuffer);
-      CyCLUtils.checkCLError(errorBuffer.get(0));
-
-      CountDownLatch latch = new CountDownLatch(1);
-      CLProgramCallback buildCallback;
-      int errcode = clBuildProgram(program, device.getDevice(), buildOptions, buildCallback = CLProgramCallback.create((program, user_data) -> {
-          System.out.println(String.format(
-              "The cl_program [0x%X] was built %s",
-              program,
-              getProgramBuildInfoInt(device.getDevice(), CL_PROGRAM_BUILD_STATUS) == CL_SUCCESS ? "successfully" : "unsuccessfully"
-          ));
-          String log = getProgramBuildInfoStringASCII(device.getDevice(), CL_PROGRAM_BUILD_LOG);
-          if (!log.isEmpty()) {
-              System.out.println(String.format("BUILD LOG:\n----\n%s\n-----", log));
-          }
-
-          latch.countDown();
-      }), NULL);
-      CyCLUtils.checkCLError(errcode);
-
-//      CyCLUtils.checkCLError(CL10.clBuildProgram(program, device.getDevice(), buildOptions.toString(), null, NULL));
-
-      for (String kernelName : kernelNames)
-      {
-        kernels.put(kernelName, new CyCLKernelImpl((CyCLContextImpl)context, this, kernelName));
-      }
-
-    }
-    catch (Exception exc)
+    try (InputStream stream = resourcePath.openStream())
     {
-      if (!silentCompilation && program != NULL) //TODO change to Cytoscape logging mechanism
-        System.out.println(getBuildInfoString(device, CL10.CL_PROGRAM_BUILD_LOG));
-
-      System.out.println("Could not create CL program");
-      throw new CyCLException("Could not create CL program", exc);
+      return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
     }
+  }
 
-    System.out.println("Program built");
+  private static String getBuildOptions(Map<String, String> defines)
+  {
+    StringBuilder buildOptions = new StringBuilder();
+    if (defines != null)
+    {
+      for (Entry<String, String> entry : defines.entrySet())
+      {
+        buildOptions.append(" -D").append(entry.getKey());
+        if (entry.getValue() != null)
+          buildOptions.append("=").append(entry.getValue());
+      }
+    }
+    return buildOptions.toString();
   }
 
   public long getProgram()
@@ -128,60 +128,57 @@ public class CyCLProgramImpl implements CyCLProgram
   }
 
   public String getBuildInfoString(CyCLDevice device, int param_name) {
-    try (MemoryStack stack = stackPush()) {
-      PointerBuffer pp = stack.mallocPointer(1);
-      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, device.getDevice(), param_name, (IntBuffer)null, pp));
-      int bytes = (int)pp.get(0);
-
-      ByteBuffer buffer = stack.malloc(bytes);
-      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, device.getDevice(), param_name, buffer, null));
-      return buffer.toString();
-    }
+    return getBuildInfo(program, device.getDevice(), param_name);
   }
 
   public String getProgramBuildInfoStringASCII(long cl_device_id, int param_name) {
-    try (MemoryStack stack = stackPush()) {
-      PointerBuffer pp = stack.mallocPointer(1);
-      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, cl_device_id, param_name, (ByteBuffer)null, pp));
-      int bytes = (int)pp.get(0);
+    return getBuildInfo(program, cl_device_id, param_name);
+  }
 
-      ByteBuffer buffer = stack.malloc(bytes);
-      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, cl_device_id, param_name, buffer, null));
-
-      return memASCII(buffer, bytes - 1);
+  private static String getBuildLog(long program, long device) {
+    try {
+      return getBuildInfo(program, device, CL_PROGRAM_BUILD_LOG).trim();
+    } catch (RuntimeException e) {
+      return "(the build log isn't available)";
     }
   }
 
+  private static String getBuildInfo(long program, long device, int param_name) {
+    try (MemoryStack stack = stackPush()) {
+      PointerBuffer pp = stack.mallocPointer(1);
+      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, device, param_name, (ByteBuffer)null, pp), "clGetProgramBuildInfo");
+      int bytes = (int)pp.get(0);
+      if (bytes <= 1)
+        return "";
+
+      // Not from the stack, because logs can be larger than it is
+      ByteBuffer buffer = memAlloc(bytes);
+      try {
+        CyCLUtils.checkCLError(clGetProgramBuildInfo(program, device, param_name, buffer, null), "clGetProgramBuildInfo");
+        return memUTF8(buffer, bytes - 1);
+      } finally {
+        memFree(buffer);
+      }
+    }
+  }
 
   public int getProgramBuildInfoInt(long cl_device_id, int param_name) {
     try (MemoryStack stack = stackPush()) {
       IntBuffer pl = stack.mallocInt(1);
-      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, cl_device_id, param_name, pl, null));
+      CyCLUtils.checkCLError(clGetProgramBuildInfo(program, cl_device_id, param_name, pl, null), "clGetProgramBuildInfo");
       return pl.get(0);
     }
   }
 
-
-  protected void finalize()
+  @Override
+  protected synchronized void finalize()
   {
-    try
-    {
-      if(finalized)
-        return;
+    if(finalized)
+      return;
+    finalized = true;
 
-      for(Entry<String, CyCLKernelImpl> entry : kernels.entrySet())
-        entry.getValue().finalize();
-      kernels.clear();
-
-      CyCLUtils.checkCLError(CL10.clReleaseProgram(program));
-
-      finalized = true;
-      super.finalize();
-    }
-    catch (Throwable exc)
-    {
-      System.out.println("Could not finalize CyCLProgram " + program + ": " + exc.getMessage());
-      throw new CyCLException("Could not finalize CyCLProgram object.");
-    }
+    for(CyCLKernelImpl kernel : kernels.values())
+      kernel.finalize();
+    clReleaseProgram(program);
   }
 }
