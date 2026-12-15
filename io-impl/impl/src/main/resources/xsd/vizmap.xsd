@@ -19,7 +19,9 @@
 				<xs:element ref="node" minOccurs="1" maxOccurs="1" />
 				<xs:element ref="edge" minOccurs="1" maxOccurs="1" />
 			</xs:all>
-			<xs:attribute name="name" use="required" type="xs:NCName" />
+			<!-- Style titles are free text. Do not use xs:NCName, because JAXB then trims and collapses
+			     their white spaces, and views can no longer find their styles (CYTOSCAPE-13160). -->
+			<xs:attribute name="name" use="required" type="xs:string" />
 		</xs:complexType>
 	</xs:element>
 	<xs:element name="tableColumnStyle">
@@ -27,15 +29,15 @@
 			<xs:all>
 				<xs:element ref="cell" minOccurs="1" maxOccurs="1" />
 			</xs:all>
-			<xs:attribute name="name" use="required" type="xs:NCName" />
+			<xs:attribute name="name" use="required" type="xs:string" />
 			<xs:attribute name="id" use="optional" type="xs:NCName" />
 			<xs:attribute name="associated" use="optional" type="xs:boolean" />
 		</xs:complexType>
 	</xs:element>
 	<xs:element name="columnStyleAssociation">
 		<xs:complexType>
-			<xs:attribute name="networkStyleName" use="required" type="xs:NCName" />
-			<xs:attribute name="tableColumnStyleName" use="required" type="xs:NCName" />
+			<xs:attribute name="networkStyleName" use="required" type="xs:string" />
+			<xs:attribute name="tableColumnStyleName" use="required" type="xs:string" />
 			<xs:attribute name="tableColumnStyleId" use="required" type="xs:NCName" />
 			<xs:attribute name="tableType" use="required" type="xs:string" />
 			<xs:attribute name="columnName" use="required" type="xs:string" />

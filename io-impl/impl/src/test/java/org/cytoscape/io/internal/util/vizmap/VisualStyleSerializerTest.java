@@ -12,6 +12,8 @@ import static org.mockito.Mockito.when;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Paint;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -26,9 +28,12 @@ import java.util.Properties;
 import java.util.Set;
 
 import org.cytoscape.event.CyEventHelper;
+import org.cytoscape.io.internal.read.vizmap.VizmapXMLReader;
 import org.cytoscape.io.internal.util.vizmap.model.Vizmap;
+import org.cytoscape.io.internal.write.vizmap.VizmapWriterImpl;
 import org.cytoscape.model.CyColumn;
 import org.cytoscape.model.CyIdentifiable;
+import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyRow;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.view.model.CyNetworkView;
@@ -40,9 +45,11 @@ import org.cytoscape.view.presentation.property.BasicVisualLexicon;
 import org.cytoscape.view.presentation.property.LineTypeVisualProperty;
 import org.cytoscape.view.presentation.property.NodeShapeVisualProperty;
 import org.cytoscape.view.presentation.property.NullVisualProperty;
+import org.cytoscape.view.presentation.property.table.BasicTableVisualLexicon;
 import org.cytoscape.view.presentation.property.values.ArrowShape;
 import org.cytoscape.view.presentation.property.values.LineType;
 import org.cytoscape.view.presentation.property.values.NodeShape;
+import org.cytoscape.view.vizmap.StyleAssociation;
 import org.cytoscape.view.vizmap.VisualMappingFunction;
 import org.cytoscape.view.vizmap.VisualMappingFunctionFactory;
 import org.cytoscape.view.vizmap.VisualPropertyDependency;
@@ -54,6 +61,7 @@ import org.cytoscape.view.vizmap.mappings.ContinuousMapping;
 import org.cytoscape.view.vizmap.mappings.ContinuousMappingPoint;
 import org.cytoscape.view.vizmap.mappings.DiscreteMapping;
 import org.cytoscape.view.vizmap.mappings.PassthroughMapping;
+import org.cytoscape.work.TaskMonitor;
 import org.junit.Before;
 import org.junit.Test;
 import org.mockito.invocation.InvocationOnMock;
@@ -142,6 +150,71 @@ public class VisualStyleSerializerTest {
 	@Test
 	public void testVizmapNotNullForEmptyVS() throws Exception {
 		assertNotNull(serializer.createVizmap(new ArrayList<>(), new ArrayList<>(), new ArrayList<>()));
+	}
+
+	/**
+	 * CYTOSCAPE-13160: The session's network views refer to their styles by the exact title,
+	 * so titles must not be changed (e.g. trimmed) when vizmap.xml is saved and loaded again.
+	 */
+	@Test
+	public void testStyleTitlesArePreservedInVizmapXml() throws Exception {
+		assertTitlesPreserved(
+				" -   hierarchy model hierarchy-Style", // from the network attached to CYTOSCAPE-13160
+				"- hierarchy model hierarchy-Style",    // must not be confused with the previous one
+				"trailing space ",
+				"line\nbreak",
+				" ",
+				"",
+				"<a & \"b\" 'c'>",
+				"default"
+		);
+	}
+	
+	private void assertTitlesPreserved(String... titles) throws Exception {
+		when(serviceRegistrar.getService(RenderingEngineManager.class).getDefaultTableVisualLexicon())
+				.thenReturn(new BasicTableVisualLexicon(new NullVisualProperty("TABLE_ROOT", "Table Root Visual Property")));
+		
+		Set<VisualStyle> networkStyles = new HashSet<>();
+		Set<VisualStyle> tableStyles = new HashSet<>();
+		Set<StyleAssociation> associations = new HashSet<>();
+		
+		for (String title : titles) {
+			VisualStyle networkStyle = new DummyVisualStyle(title);
+			networkStyles.add(networkStyle);
+			tableStyles.add(new DummyVisualStyle(title));
+			associations.add(new StyleAssociation(networkStyle, CyNode.class, "col", new DummyVisualStyle(title)));
+		}
+		
+		TaskMonitor tm = mock(TaskMonitor.class);
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		new VizmapWriterImpl(out, serializer, networkStyles, tableStyles, associations).run(tm);
+		
+		VizmapXMLReader reader = new VizmapXMLReader(new ByteArrayInputStream(out.toByteArray()), serializer);
+		reader.run(tm);
+		
+		Set<String> expected = Set.of(titles);
+		assertEquals(expected, getTitles(reader.getVisualStyles()));
+		assertEquals(expected, getTitles(reader.getTableVisualStyles()));
+		
+		// Each association must still link the same network and column styles
+		assertEquals(titles.length, reader.getColumnStyleAssociations().size());
+		Set<String> associatedTitles = new HashSet<>();
+		
+		for (StyleAssociation sa : reader.getColumnStyleAssociations()) {
+			assertEquals(sa.networkVisualStyle().getTitle(), sa.columnVisualStyle().getTitle());
+			associatedTitles.add(sa.networkVisualStyle().getTitle());
+		}
+		
+		assertEquals(expected, associatedTitles);
+	}
+	
+	private static Set<String> getTitles(Collection<VisualStyle> styles) {
+		Set<String> titles = new HashSet<>();
+		
+		for (VisualStyle vs : styles)
+			titles.add(vs.getTitle());
+		
+		return titles;
 	}
 
 	@Test

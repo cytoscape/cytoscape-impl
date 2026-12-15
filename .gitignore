@@ -10,3 +10,4 @@ bin/
 # for JetBrains IDE
 *.iml
 .idea/*
+.factorypath
