@@ -34,6 +34,14 @@ import java.util.Map.Entry;
  */
 public class CyCLDeviceImpl implements CyCLDevice
 {
+  /***
+   * Platform name of PoCL, a CPU-only OpenCL driver. Its embedded LLVM replaces the JVM's SIGSEGV handler
+   * the first time a kernel is compiled on it. The JVM relies on that handler for ordinary
+   * NullPointerExceptions, so the next one anywhere in Cytoscape crashes the whole process.
+   * Listing the platform and its devices is harmless.
+   */
+  private static final String POCL_PLATFORM_NAME = "Portable Computing Language";
+
   private Boolean finalized;
 
   public String platformName;
@@ -891,6 +899,16 @@ public class CyCLDeviceImpl implements CyCLDevice
   }
 
   /***
+   * cytoscape.sh preloads the JDK's libjsig on Linux, which keeps the JVM's signal handlers in place whatever
+   * a driver does. Other ways of starting Cytoscape, such as the installer's launcher, don't.
+   */
+  private static boolean isSignalChainingEnabled()
+  {
+    String preload = System.getenv("LD_PRELOAD");
+    return preload != null && preload.contains("libjsig");
+  }
+
+  /***
    * Initializes all devices present in the system, removes duplicates
    * (same device, different platforms), and returns them as a list.
    *
@@ -904,6 +922,12 @@ public class CyCLDeviceImpl implements CyCLDevice
         System.out.println("Got "+CyCLPlatformImpl.getPlatforms().size()+" platforms");
         for(CyCLPlatform platform : CyCLPlatformImpl.getPlatforms())
         {
+          if (POCL_PLATFORM_NAME.equals(platform.getName()) && !isSignalChainingEnabled())
+          {
+            System.out.println("Skipping OpenCL platform "+platform.getName()+": it can crash Java unless libjsig is preloaded");
+            continue;
+          }
+
           try {
             long[] ids = platform.getDevices(CL10.CL_DEVICE_TYPE_ALL);
             if (ids == null)
