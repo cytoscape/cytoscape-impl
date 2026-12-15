@@ -58,6 +58,7 @@ public class CSVCyReader implements CyTableReader {
 
 	private boolean isCanceled;
 	private CyTable table;
+	private boolean equationsFound;
 	
 	private final CyServiceRegistrar serviceRegistrar;
 
@@ -133,6 +134,7 @@ public class CSVCyReader implements CyTableReader {
 				final Class<?> columnListElementType = column.getListElementType();
 				
 				if (handleEquations && values[i].startsWith("=")) {
+					equationsFound = true;
 					final Class<?> expectedType = variableNameToTypeMap.remove(name);
 					
 					try {
@@ -243,6 +245,13 @@ public class CSVCyReader implements CyTableReader {
 		default:
 			throw new IllegalArgumentException("Unsupported CyCSV version: " + schemaVersion);
 		}
+	}
+
+	/**
+	 * @return true if any cell of the table read was an equation (only when the reader handles equations)
+	 */
+	public boolean hasEquations() {
+		return equationsFound;
 	}
 
 	@Override

@@ -32,6 +32,7 @@ import java.util.regex.Pattern;
 
 import org.cytoscape.equations.EquationCompiler;
 import org.cytoscape.equations.EquationUtil;
+import org.cytoscape.io.internal.read.datatable.CSVCyReader;
 import org.cytoscape.io.internal.read.datatable.CSVCyReaderFactory;
 import org.cytoscape.io.internal.read.datatable.CyTablesXMLReader;
 import org.cytoscape.io.internal.read.session.CyTableMetadataImpl.CyTableMetadataBuilder;
@@ -125,6 +126,7 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 
 	protected final List<VirtualColumn> virtualColumns;
 	private boolean networksExtracted;
+	private boolean tablesHaveEquations;
 
 
 	public Cy3SessionReaderImpl(
@@ -265,6 +267,9 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 	private void extractTable(InputStream stream, String entryName) throws Exception {
 		var reader = (CyTableReader) csvCyReaderFactory.createTaskIterator(stream, entryName).next();
 		reader.run(taskMonitor);
+		
+		if (!(reader instanceof CSVCyReader) || ((CSVCyReader) reader).hasEquations())
+			tablesHaveEquations = true;
 
 		// Assume one table per entry
 		var table = reader.getTables()[0];
@@ -731,6 +736,14 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 			// the columns have to be restored
 			mergeColumns(keyName, source, target);
 			
+			// Look the source columns up once, not once per row
+			var columnNames = new ArrayList<String>();
+			
+			for (var column : source.getColumns()) {
+				if (!column.getName().equals(keyName))
+					columnNames.add(column.getName());
+			}
+			
 			for (var sourceRow : source.getAllRows()) {
 				if (cancelled) return;
 				
@@ -742,7 +755,7 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 					mappedKey = key;
 
 				var targetRow = target.getRow(mappedKey);
-				mergeRow(keyName, sourceRow, targetRow);
+				mergeRow(columnNames, sourceRow, targetRow);
 			}
 		}
 	}
@@ -768,15 +781,10 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 		}
 	}
 
-	private void mergeRow(String keyName, CyRow sourceRow, CyRow targetRow) {
-		for (var column : sourceRow.getTable().getColumns()) {
+	private void mergeRow(List<String> columnNames, CyRow sourceRow, CyRow targetRow) {
+		for (var columnName : columnNames) {
 			if (cancelled) return;
 			
-			var columnName = column.getName();
-
-			if (columnName.equals(keyName))
-				continue;
-
 			var value = sourceRow.getRaw(columnName);
 			targetRow.set(columnName, value);
 		}
@@ -808,6 +816,11 @@ public class Cy3SessionReaderImpl extends AbstractSessionReader {
 	}
 	
 	private void restoreEquations() {
+		// Recompiling means reading every cell of every network table, so skip it when no table had an equation.
+		// (In CYS 3 files, equations can only come from the .cytable entries: session XGMML has no attributes.)
+		if (!tablesHaveEquations)
+			return;
+		
 		var compiler = serviceRegistrar.getService(EquationCompiler.class);
 		
 		for (var network : networkLookup.values()) {
