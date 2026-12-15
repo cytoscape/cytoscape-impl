@@ -3,8 +3,10 @@ package org.cytoscape.task.internal.loadnetwork;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.io.File;
+import java.util.Collections;
 
 import org.cytoscape.task.internal.export.network.LoadNetworkFileTask;
 import org.cytoscape.task.internal.export.network.LoadNetworkFileTaskFactoryImpl;
@@ -54,6 +56,7 @@ public class LoadNetworkFileTaskTest extends AbstractLoadNetworkTaskTester {
 
 	@Test
 	public void testRun() throws Exception {
+		when(netViewManager.getNetworkViews(net)).thenReturn(Collections.singletonList(view));
 		TaskFactory factory = new LoadNetworkFileTaskFactoryImpl(serviceRegistrar);
 		TaskIterator ti = factory.createTaskIterator();
 		TaskMonitor tm = mock(TaskMonitor.class);
@@ -69,6 +72,9 @@ public class LoadNetworkFileTaskTest extends AbstractLoadNetworkTaskTester {
 		}
 		verify(netManager).addNetwork(net, false);
 		// verify(viewManager).addNetworkView(view);
+		// CYTOSCAPE-12966: the current network must be set too, not only the current view
+		verify(applicationManager).setCurrentNetworkView(view);
+		verify(applicationManager).setCurrentNetwork(net);
 		verify(tm,atLeast(1)).setProgress(1.0);
 	}
 

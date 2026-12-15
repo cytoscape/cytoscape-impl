@@ -204,18 +204,17 @@ public class GenerateNetworkViewsTask extends AbstractTask implements Observable
 		final List<CyNetworkView> views = new ArrayList<>(netViewManager.getNetworkViews(network));
 		
 		final CyApplicationManager applicationManager = serviceRegistrar.getService(CyApplicationManager.class);
-		boolean currentViewSet = false;
 		
 		for (CyNetworkView v : views) {
 			if (v.getModel().equals(network)) {
 				applicationManager.setCurrentNetworkView(v);
-				currentViewSet = true;
 				break;
 			}
 		}
 		
-		if (!currentViewSet)
-			applicationManager.setCurrentNetwork(network);
+		// Always set the current network too. Don't rely on the UI to do it later (after the current view is set),
+		// or the next command may not find the current network
+		applicationManager.setCurrentNetwork(network);
 	}
 		
 	@Override

@@ -135,6 +135,9 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 
 		if (views != null && !views.isEmpty()) {
 			applicationManager.setCurrentNetworkView(views.get(0));
+			// Don't rely on the UI to update the networks later, or the next command may not find the current network
+			applicationManager.setSelectedNetworks(networks);
+			applicationManager.setCurrentNetwork(networks.get(0));
 			applicationManager.setSelectedNetworkViews(views);
 		} else {
 			applicationManager.setCurrentNetwork(networks.get(0));

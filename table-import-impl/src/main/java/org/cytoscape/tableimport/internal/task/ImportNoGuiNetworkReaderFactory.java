@@ -197,7 +197,10 @@ public class ImportNoGuiNetworkReaderFactory extends AbstractTaskFactory {
 			final CyApplicationManager applicationManager = serviceRegistrar.getService(CyApplicationManager.class);
 
 			if (!results.isEmpty()) {
-				applicationManager.setCurrentNetworkView(results.iterator().next());
+				final CyNetworkView view = results.iterator().next();
+				applicationManager.setCurrentNetworkView(view);
+				// Don't rely on the UI to do this later, or the next command may not find the current network
+				applicationManager.setCurrentNetwork(view.getModel());
 			} else {
 				for (CyNetwork net : networks) {
 					if (net instanceof CySubNetwork) {
