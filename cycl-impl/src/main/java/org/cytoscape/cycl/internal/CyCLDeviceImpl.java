@@ -211,6 +211,13 @@ public class CyCLDeviceImpl implements CyCLDevice
     context = new CyCLContextImpl(platform, this);
   }
 
+  /** Whether OpenCL 1.2's clGetKernelArgInfo can be used. The version always starts with "OpenCL major.minor". */
+  boolean supportsKernelArgInfo()
+  {
+    return devicePlatform.getCapabilities().OpenCL12
+           && !version.startsWith("OpenCL 1.0") && !version.startsWith("OpenCL 1.1");
+  }
+
   /**
    * Some errors, such as a kernel using memory outside of its buffers, mean that nothing else can be run in the same
    * context. One broken kernel shouldn't stop everything else from using the device until Cytoscape is restarted, so

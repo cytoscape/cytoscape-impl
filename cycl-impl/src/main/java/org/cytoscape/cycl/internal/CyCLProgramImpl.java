@@ -50,6 +50,7 @@ public class CyCLProgramImpl implements CyCLProgram
 
   public CyCLProgramImpl(CyCLContext context, CyCLDevice device, String sources[], String[] kernelNames, HashMap<String, String> defines, boolean silentCompilation)
   {
+    boolean hasArgInfo = device instanceof CyCLDeviceImpl && ((CyCLDeviceImpl)device).supportsKernelArgInfo();
     long newProgram = NULL;
     boolean built = false;
     try (MemoryStack stack = stackPush())
@@ -59,7 +60,7 @@ public class CyCLProgramImpl implements CyCLProgram
       CyCLUtils.checkCLError(errcode.get(0), "clCreateProgramWithSource");
 
       // There isn't a callback, so this doesn't return until the program has been built
-      int result = clBuildProgram(newProgram, device.getDevice(), getBuildOptions(defines), null, NULL);
+      int result = clBuildProgram(newProgram, device.getDevice(), getBuildOptions(defines, hasArgInfo), null, NULL);
       if (result != CL_SUCCESS)
       {
         String log = getBuildLog(newProgram, device.getDevice());
@@ -85,7 +86,7 @@ public class CyCLProgramImpl implements CyCLProgram
     try
     {
       for (String kernelName : kernelNames)
-        kernels.put(kernelName, new CyCLKernelImpl((CyCLContextImpl)context, this, kernelName));
+        kernels.put(kernelName, new CyCLKernelImpl((CyCLContextImpl)context, this, kernelName, hasArgInfo));
     }
     catch (RuntimeException e)
     {
@@ -102,9 +103,11 @@ public class CyCLProgramImpl implements CyCLProgram
     }
   }
 
-  private static String getBuildOptions(Map<String, String> defines)
+  private static String getBuildOptions(Map<String, String> defines, boolean hasArgInfo)
   {
     StringBuilder buildOptions = new StringBuilder();
+    if (hasArgInfo)
+      buildOptions.append("-cl-kernel-arg-info"); // So that kernels can check their arguments
     if (defines != null)
     {
       for (Entry<String, String> entry : defines.entrySet())
