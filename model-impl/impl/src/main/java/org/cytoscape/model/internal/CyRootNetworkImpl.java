@@ -29,6 +29,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -279,10 +280,11 @@ public final class CyRootNetworkImpl extends DefaultTablesNetwork implements CyR
 		
 		subnetworkEdgesRemoved(edges);
 		
-		List<CyNode> nodesToCache = nodes.stream()   // cache the nodes if they are:
-			.filter(n -> containsNode(n))            // - contained in this root network
-			.filter(n -> !anySubnetworkContains(n))  // - not contained in any subnetwork
-			.collect(Collectors.toList());
+		// cache the nodes that are in this root network, but not in any subnetwork
+		Set<CyNode> nodesToCache = nodes.stream()
+			.filter(n -> containsNode(n))
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		retainOrphanNodes(nodesToCache);
 		
 		removedAttributesCache.cache(nodesToCache);
 		removeRows(nodesToCache, CyNode.class);
@@ -290,10 +292,11 @@ public final class CyRootNetworkImpl extends DefaultTablesNetwork implements CyR
 	}
 	
 	void subnetworkEdgesRemoved(Collection<CyEdge> edges) {
-		List<CyEdge> edgesToCache = edges.stream()  // cache the edges if they are:
-			.filter(e -> containsEdge(e))           // - contained in this root network
-			.filter(e -> !anySubnetworkContains(e)) // - not contained in any subnetwork
-			.collect(Collectors.toList());
+		// cache the edges that are in this root network, but not in any subnetwork
+		Set<CyEdge> edgesToCache = edges.stream()
+			.filter(e -> containsEdge(e))
+			.collect(Collectors.toCollection(LinkedHashSet::new));
+		retainOrphanEdges(edgesToCache);
 		
 		removedAttributesCache.cache(edgesToCache);
 		removeRows(edgesToCache, CyEdge.class);
@@ -301,14 +304,11 @@ public final class CyRootNetworkImpl extends DefaultTablesNetwork implements CyR
 	}
 	
 	void garbageCollect() {
-		List<CyNode> garbageNodes = 
-			getNodeList().stream()                   // garbage nodes are:
-			.filter(n -> !anySubnetworkContains(n))  // - not contained in any subnetwork
-			.collect(Collectors.toList());
-		List<CyEdge> garbageEdges =
-			getEdgeList().stream()                   // garbage edges are:
-			.filter(e -> !anySubnetworkContains(e))  // - not contained in any subnetwork
-			.collect(Collectors.toList());
+		// garbage nodes and edges are not contained in any subnetwork
+		Set<CyNode> garbageNodes = new LinkedHashSet<>(getNodeList());
+		retainOrphanNodes(garbageNodes);
+		Set<CyEdge> garbageEdges = new LinkedHashSet<>(getEdgeList());
+		retainOrphanEdges(garbageEdges);
 
 		removedAttributesCache.cache(garbageNodes);
 		removedAttributesCache.cache(garbageEdges);
@@ -346,15 +346,30 @@ public final class CyRootNetworkImpl extends DefaultTablesNetwork implements CyR
 	}
 	
 	
-	private boolean anySubnetworkContains(CyNode node) {
-		return subNetworks.stream().anyMatch(sub -> sub.containsNode(node));
+	// Walk whichever is smaller, the subnetwork or the remaining candidates, so that the cost is bounded
+	// by the total size of the subnetworks rather than (root network size * number of subnetworks).
+	private void retainOrphanNodes(Set<CyNode> nodes) {
+		for (CySubNetwork sub : subNetworks) {
+			if (nodes.isEmpty())
+				return;
+			if (sub.getNodeCount() < nodes.size())
+				sub.getNodeList().forEach(nodes::remove);
+			else
+				nodes.removeIf(sub::containsNode);
+		}
 	}
-	
-	private boolean anySubnetworkContains(CyEdge edge) {
-		return subNetworks.stream().anyMatch(sub -> sub.containsEdge(edge));
+
+	private void retainOrphanEdges(Set<CyEdge> edges) {
+		for (CySubNetwork sub : subNetworks) {
+			if (edges.isEmpty())
+				return;
+			if (sub.getEdgeCount() < edges.size())
+				sub.getEdgeList().forEach(edges::remove);
+			else
+				edges.removeIf(sub::containsEdge);
+		}
 	}
-	
-	
+
 	@Override
 	public void restoreNode(CyNode node) {
 		if(containsNode(node))
