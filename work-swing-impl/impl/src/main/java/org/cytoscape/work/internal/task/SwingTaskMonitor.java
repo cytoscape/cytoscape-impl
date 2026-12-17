@@ -53,6 +53,7 @@ class SwingTaskMonitor implements TaskMonitor {
 
 	final private TaskHistory.History history;
 	final private CyServiceRegistrar serviceRegistrar;
+	final private TaskDialogs taskDialogs;
 
 	private volatile boolean cancelled;
 	private volatile TaskDialog dialog;
@@ -83,11 +84,12 @@ class SwingTaskMonitor implements TaskMonitor {
 	Logger thisLog = null;
 
 	public SwingTaskMonitor(final ExecutorService cancelExecutorService, final Window parent,
-			final TaskHistory.History history, final CyServiceRegistrar serviceRegistrar) {
+			final TaskHistory.History history, final CyServiceRegistrar serviceRegistrar, final TaskDialogs taskDialogs) {
 		this.cancelExecutorService = cancelExecutorService;
 		this.parent = parent;
 		this.history = history;
 		this.serviceRegistrar = serviceRegistrar;
+		this.taskDialogs = taskDialogs;
 		this.thisLog = LoggerFactory.getLogger(LOG_PREFIX);
 	}
 
@@ -133,7 +135,8 @@ class SwingTaskMonitor implements TaskMonitor {
 					exception = null;
 				}
 
-				dialog.setVisible(showDialog);
+				taskDialogs.add(this);
+				dialog.setVisible(canShowDialog());
 			}
 		});
 	}
@@ -145,16 +148,28 @@ class SwingTaskMonitor implements TaskMonitor {
 	public void showDialog(final boolean sd) {
 		invokeOnEDT(() -> {
 			showDialog = sd;
-
-			if (dialog != null && dialog.isVisible() != showDialog) {
-				if (showDialog == false) {
-					dialog.dispose();
-				} else {
-					dialog.pack();
-					dialog.setVisible(true);
-				}
-			}
+			updateVisibility();
 		});
+	}
+
+	private boolean canShowDialog() {
+		return showDialog && !taskDialogs.isSuspended();
+	}
+
+	/**
+	 * Shows or hides the dialog, if there is one. Must be called on the EDT.
+	 */
+	void updateVisibility() {
+		boolean show = canShowDialog();
+
+		if (dialog != null && dialog.isVisible() != show) {
+			if (show) {
+				dialog.pack();
+				dialog.setVisible(true);
+			} else {
+				dialog.dispose();
+			}
+		}
 	}
 
 	public void close() {
@@ -164,6 +179,8 @@ class SwingTaskMonitor implements TaskMonitor {
 					dialog.dispose();
 					dialog = null;
 				}
+
+				taskDialogs.remove(this);
 
 				task = null;
 			}

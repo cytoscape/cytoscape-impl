@@ -132,6 +132,8 @@ public class JDialogTaskManager extends AbstractTaskManager<JDialog,Window> impl
 
 	private final JDialogTunableMutator dialogTunableMutator;
 
+	private final TaskDialogs taskDialogs = new TaskDialogs();
+
 	/**
 	 * Construct with default behavior.
 	 * <ul>
@@ -216,7 +218,7 @@ public class JDialogTaskManager extends AbstractTaskManager<JDialog,Window> impl
 	                    final TaskObserver observer) {
 		final TaskHistory.History history = taskHistory.newHistory();
 		final SwingTaskMonitor taskMonitor =
-				new SwingTaskMonitor(cancelExecutorService, parent, history, serviceRegistrar);
+				new SwingTaskMonitor(cancelExecutorService, parent, history, serviceRegistrar, taskDialogs);
 		
 		final Task first; 
 
@@ -398,7 +400,7 @@ public class JDialogTaskManager extends AbstractTaskManager<JDialog,Window> impl
 			taskMonitor.showDialog(false);
 
 			ValidateTunables validateTunables = new ValidateTunables(task, ret);
-			invokeOnEDTAndWait(validateTunables);
+			invokeOnEDTAndWait(() -> taskDialogs.runSuspended(validateTunables));
 
 			for (TunableRecorder ti : tunableRecorders)
 				ti.recordTunableState(task);
