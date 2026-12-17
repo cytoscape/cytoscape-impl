@@ -38,6 +38,8 @@ public abstract class RenderComponent extends JComponent {
 	private ImageFuture slowFuture;
 	private ImageFuture fastFuture;
 	private UpdateType updateType = UpdateType.ALL_FULL;
+	/** True when updateView() was called and the fast frame has not been painted since. Only used on the EDT. */
+	private boolean updatePending;
 	
 	private RenderDetailFlags lastFastRenderFlags;
 	private boolean initialized = false;
@@ -190,9 +192,21 @@ public abstract class RenderComponent extends JComponent {
 			}
 			
 			// don't render slow frames while panning, only render slow when user releases mouse button
-			this.updateType = updateType;
+			// If another update is waiting to be painted, paint what both need, so for example
+			// a later JUST_ANNOTATIONS does not stop the nodes from being redrawn (CYTOSCAPE-13134)
+			this.updateType = updatePending ? merge(this.updateType, updateType) : updateType;
+			updatePending = true;
 			repaint();
 		});
+	}
+	
+	private static UpdateType merge(UpdateType t1, UpdateType t2) {
+		if (t1 == t2)
+			return t1;
+		if (t1 == UpdateType.ALL_FULL || t2 == UpdateType.ALL_FULL)
+			return UpdateType.ALL_FULL;
+		
+		return UpdateType.ALL_FAST;
 	}
 	
 	public Image getImage() {
@@ -335,6 +349,7 @@ public abstract class RenderComponent extends JComponent {
 				});
 			}
 			updateType = UpdateType.ALL_FAST;
+			updatePending = false;
 		}
 		
 		Image image = future.join();

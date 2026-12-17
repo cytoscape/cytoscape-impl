@@ -468,30 +468,56 @@ public class AnnotationMainPanel extends JPanel implements CytoPanelComponent2 {
 	}
 	
 	void setSelected(Annotation a, boolean selected) {
-		if (re != null && getAnnotationCount() > 0) {
-			// group annotations can be on both canvases at the same time
-			setSelected(a, selected, getForegroundTree());
-			setSelected(a, selected, getBackgroundTree());
-		}
-		
-		maybeUpdateEditingAnnotation(a);
+		setSelected(Map.of(a, selected));
 	}
 	
-	private void setSelected(Annotation a, boolean selected, JTree tree) {
-		var model = (AnnotationTreeModel) tree.getModel();
-		var path = model.pathTo(a);
-		
-		if (path == null)
+	/**
+	 * Changes the selection of several annotations with one selection change per tree,
+	 * so the tree selection listeners run once instead of once per annotation.
+	 * @param changes the new selected state of each annotation, in the order they were changed
+	 */
+	void setSelected(Map<? extends Annotation, Boolean> changes) {
+		if (changes.isEmpty())
 			return;
-
-		if (selected) {
-			tree.addSelectionPath(path);
-			tree.scrollPathToVisible(path);
-		} else {
-			tree.removeSelectionPath(path);
+		
+		if (re != null && getAnnotationCount() > 0) {
+			// group annotations can be on both canvases at the same time
+			setSelected(changes, getForegroundTree());
+			setSelected(changes, getBackgroundTree());
 		}
 		
-		a.setSelected(selected);
+		Annotation last = null;
+		
+		for (var a : changes.keySet())
+			last = a;
+		
+		maybeUpdateEditingAnnotation(last);
+	}
+	
+	private void setSelected(Map<? extends Annotation, Boolean> changes, JTree tree) {
+		var model = (AnnotationTreeModel) tree.getModel();
+		var toAdd = new ArrayList<TreePath>();
+		var toRemove = new ArrayList<TreePath>();
+		
+		for (var entry : changes.entrySet()) {
+			var path = model.pathTo(entry.getKey());
+			
+			if (path != null)
+				(entry.getValue() ? toAdd : toRemove).add(path);
+		}
+		
+		if (!toRemove.isEmpty())
+			tree.removeSelectionPaths(toRemove.toArray(new TreePath[toRemove.size()]));
+		
+		if (!toAdd.isEmpty()) {
+			tree.addSelectionPaths(toAdd.toArray(new TreePath[toAdd.size()]));
+			tree.scrollPathToVisible(toAdd.get(toAdd.size() - 1));
+		}
+		
+		for (var entry : changes.entrySet()) {
+			if (model.pathTo(entry.getKey()) != null)
+				entry.getKey().setSelected(entry.getValue());
+		}
 	}
 	
 	void dockAppearancePanel() {

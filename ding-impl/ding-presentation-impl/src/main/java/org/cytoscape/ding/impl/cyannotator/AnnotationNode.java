@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
@@ -177,12 +178,26 @@ public class AnnotationNode implements MutableTreeNode {
 		if(shift == Shift.TO_FRONT || shift == Shift.TO_BACK)
 			return true;
 		
-		nodes.sort(Comparator.comparing(this::getIndex));
+		// Find the lowest and highest index of the nodes with one pass over the children,
+		// because getIndex() is linear (CYTOSCAPE-13134). A node that is not a child has index -1.
+		var remaining = new HashSet<>(nodes);
+		int min = -1, max = -1;
+		
+		for (int i = 0; i < children.size() && !remaining.isEmpty(); i++) {
+			if (remaining.remove(children.get(i))) {
+				if (min < 0)
+					min = i;
+				max = i;
+			}
+		}
+		
+		if (!remaining.isEmpty())
+			min = -1;
 		
 		if(shift == Shift.UP_ONE) // move up
-			return getIndex(nodes.get(0)) > 0;
+			return min > 0;
 		else
-			return getIndex(nodes.get(nodes.size()-1)) < children.size()-1;
+			return max < children.size()-1;
 	}
 	
 	

@@ -417,7 +417,8 @@ public abstract class AbstractAnnotation implements DingAnnotation {
 	public void setSelected(boolean selected) {
 		if (selected != isSelected()) {
 			cyAnnotator.setSelectedAnnotation(this, selected);
-			update();
+			// Not update(), which waits for the EDT: selecting many annotations would wait once per annotation
+			cyAnnotator.annotationSelectionChanged();
 			firePropertyChange("selected", !selected, selected);
 		}
 	}

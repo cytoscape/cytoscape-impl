@@ -14,9 +14,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import javax.swing.SwingUtilities;
 import javax.swing.event.SwingPropertyChangeSupport;
 
 import org.cytoscape.application.CyUserLog;
@@ -76,6 +78,7 @@ public class CyAnnotator implements SessionAboutToBeSavedListener, CustomGraphic
 	private static final int MAX_NAME_LENGH = 200;
 
 	private final DRenderingEngine re;
+	private final AtomicBoolean selectionUpdatePending = new AtomicBoolean();
 	private final AnnotationFactoryManager annotationFactoryManager; 
 	private final CyServiceRegistrar registrar; 
 	private final AnnotationSelection annotationSelection;
@@ -375,6 +378,19 @@ public class CyAnnotator implements SessionAboutToBeSavedListener, CustomGraphic
 			annotationSelection.add(a);
 		else
 			annotationSelection.remove(a);
+	}
+
+	/**
+	 * Called when annotations are selected or deselected. The view is updated once, on the EDT,
+	 * for all the changes made until then, instead of once per annotation (CYTOSCAPE-13134).
+	 */
+	public void annotationSelectionChanged() {
+		if (selectionUpdatePending.compareAndSet(false, true)) {
+			SwingUtilities.invokeLater(() -> {
+				selectionUpdatePending.set(false);
+				re.updateView(UpdateType.JUST_ANNOTATIONS, true);
+			});
+		}
 	}
 
 	public void clearSelectedAnnotations() {

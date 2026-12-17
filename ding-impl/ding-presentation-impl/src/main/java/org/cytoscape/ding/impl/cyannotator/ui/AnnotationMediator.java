@@ -16,6 +16,7 @@ import java.awt.event.MouseEvent;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
@@ -110,6 +111,12 @@ public class AnnotationMediator implements CyStartListener, CyShutdownListener, 
 	private boolean appStarted;
 	private boolean loadingSession;
 	private boolean ignoreSelectedPropChangeEvents;
+	/** True while the trees are updated to match the annotations, so the trees' selection is not copied back. */
+	private boolean updatingTreeSelection;
+	
+	/** Selection changes not yet shown in the trees, latest last; guarded by itself. */
+	private final Map<Annotation, Boolean> pendingSelection = new LinkedHashMap<>();
+	private boolean pendingSelectionScheduled;
 	
 	private final DebounceTimer updateOrderTimer = new DebounceTimer(100);
 	
@@ -149,13 +156,17 @@ public class AnnotationMediator implements CyStartListener, CyShutdownListener, 
 			mainPanel.getBackgroundTree().getSelectionModel().addTreeSelectionListener(e -> {
 				if (!mainPanel.getBackgroundTree().isEditing()) {
 					mainPanel.updateSelectionButtons();
-					selectAnnotationsFromSelectedRows();
+					
+					if (!updatingTreeSelection)
+						selectAnnotationsFromSelectedRows();
 				}
 			});
 			mainPanel.getForegroundTree().getSelectionModel().addTreeSelectionListener(e -> {
 				if (!mainPanel.getForegroundTree().isEditing()) {
 					mainPanel.updateSelectionButtons();
-					selectAnnotationsFromSelectedRows();
+					
+					if (!updatingTreeSelection)
+						selectAnnotationsFromSelectedRows();
 				}
 			});
 			mainPanel.getBackgroundTree().addMouseListener(new MouseAdapter() {
@@ -301,13 +312,49 @@ public class AnnotationMediator implements CyStartListener, CyShutdownListener, 
 		} else if (source instanceof Annotation) {
 			if (re != null && re.equals(mainPanel.getRenderingEngine())) {
 				if ("selected".equals(propertyName) && !ignoreSelectedPropChangeEvents) {
-					invokeOnEDT(() -> mainPanel.setSelected((Annotation) source, (boolean) evt.getNewValue()));
+					queueSelected((Annotation) source, (boolean) evt.getNewValue());
 				} else if ("canvas".equals(propertyName) && !ignoreSelectedPropChangeEvents) {
 					updateOrderTimer.debounce(() -> {
 						invokeOnEDT(() -> mainPanel.updateAnnotationsOrder());
 					});
 				}
 			}
+		}
+	}
+	
+	/**
+	 * Shows an annotation's new selected state in the trees. Changes made outside the EDT, such as
+	 * by Select All on many annotations, are shown together in one update (CYTOSCAPE-13134).
+	 */
+	private void queueSelected(Annotation a, boolean selected) {
+		boolean schedule;
+		
+		synchronized (pendingSelection) {
+			pendingSelection.remove(a);
+			pendingSelection.put(a, selected);
+			schedule = !pendingSelectionScheduled;
+			pendingSelectionScheduled = true;
+		}
+		
+		if (schedule)
+			invokeOnEDT(this::showPendingSelection);
+	}
+	
+	private void showPendingSelection() {
+		Map<Annotation, Boolean> changes;
+		
+		synchronized (pendingSelection) {
+			changes = new LinkedHashMap<>(pendingSelection);
+			pendingSelection.clear();
+			pendingSelectionScheduled = false;
+		}
+		
+		updatingTreeSelection = true;
+		
+		try {
+			mainPanel.setSelected(changes);
+		} finally {
+			updatingTreeSelection = false;
 		}
 	}
 	
@@ -417,13 +464,14 @@ public class AnnotationMediator implements CyStartListener, CyShutdownListener, 
 			return;
 		
 		var selList = mainPanel.getSelectedAnnotations();
+		var selSet = new HashSet<>(selList);
 		var all = re.getCyAnnotator().getAnnotations();
 		
 		if (all != null && !all.isEmpty()) {
 			ignoreSelectedPropChangeEvents = true;
 			
 			try {
-				all.forEach(a -> a.setSelected(selList.contains(a)));
+				all.forEach(a -> a.setSelected(selSet.contains(a)));
 			} finally {
 				ignoreSelectedPropChangeEvents = false;
 			}

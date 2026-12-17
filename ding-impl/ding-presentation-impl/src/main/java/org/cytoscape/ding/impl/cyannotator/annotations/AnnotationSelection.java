@@ -69,6 +69,8 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 	
 	// node coordinates
 	private Rectangle2D union; 
+	/** True when the selection changed after union was computed; guarded by lock. */
+	private boolean unionStale;
 	private Rectangle2D savedUnion;
 	private Rectangle2D shiftResizeUnion;
 	
@@ -85,20 +87,20 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 		this.re = cyAnnotator.getRenderingEngine();
 	}
 	
+	// add() and remove() don't compute the bounds of the whole selection, which would make
+	// selecting many annotations quadratic (CYTOSCAPE-13134); currentUnion() computes them when needed.
 	public void add(DingAnnotation a) {
 		synchronized (lock) {
-			selectedAnnotations.add(a);
+			if (selectedAnnotations.add(a))
+				unionStale = true;
 		}
-		
-		updateBounds();
 	}
 	
 	public void remove(Annotation a) {
 		synchronized (lock) {
-			selectedAnnotations.remove(a);
+			if (selectedAnnotations.remove(a))
+				unionStale = true;
 		}
-		
-		updateBounds();
 	}
 	
 	public void clear() {
@@ -135,7 +137,7 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 	}
 	
 	private void saveBounds() {
-		savedUnion = union;
+		savedUnion = currentUnion();
 		
 		synchronized (lock) {
 			for (var da : selectedAnnotations) {
@@ -147,6 +149,17 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 	private void updateBounds() {
 		synchronized (lock) {
 			union = unionBounds(selectedAnnotations);
+			unionStale = false;
+		}
+	}
+	
+	/** The bounds last computed, unless the selection changed since. */
+	private Rectangle2D currentUnion() {
+		synchronized (lock) {
+			if (unionStale)
+				updateBounds();
+			
+			return union;
 		}
 	}
 	
@@ -319,6 +332,8 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 
 	public void setMovingStartOffset(Point offset) {
 		this.movingStartOffset = offset;
+		var union = currentUnion();
+		
 		if (union != null)
 			this.initialCenter = new Point2D.Double(union.getX() + union.getWidth() / 2, union.getY() + union.getHeight() / 2);
 	}
@@ -474,7 +489,7 @@ public class AnnotationSelection implements Iterable<DingAnnotation> {
 	}
 	
 	private Rectangle getShapeImageCoords() {
-		var r = re.getTransform().getImageCoordinates(union);
+		var r = re.getTransform().getImageCoordinates(currentUnion());
 		
 		return new Rectangle(r.x - WIDTH, r.y - WIDTH, r.width + WIDTH * 2, r.height + WIDTH * 2);
 	}
