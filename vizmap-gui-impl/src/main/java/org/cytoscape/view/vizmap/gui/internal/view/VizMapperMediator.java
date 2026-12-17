@@ -34,7 +34,10 @@ import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 import javax.swing.AbstractAction;
 import javax.swing.JMenuItem;
@@ -181,6 +184,9 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 	private final Map<Class<? extends CyIdentifiable>, Set<String>> defVisibleProps;
 	
 	private final DebounceTimer debounceTimer = new DebounceTimer(240);
+	
+	/** Number of the latest request to update the locked values of each type of view */
+	private final Map<Class<? extends CyIdentifiable>, AtomicLong> lockedValuesRequests = new ConcurrentHashMap<>();
 	
 	private static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
 
@@ -1156,17 +1162,17 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 				var curNetView = vmProxy.getCurrentNetworkView();
 				var selectedNodeViews = vmProxy.getSelectedNodeViews(curNetView);
 				values = getDistinctLockedValues(vp, selectedNodeViews);
-				updateVpInfoLockedState(model, values, selectedNodeViews);
+				updateVpInfoLockedState(model, values);
 			} else if (vp.getTargetDataType() == CyEdge.class) {
 				var curNetView = vmProxy.getCurrentNetworkView();
 				var selectedEdgeViews = vmProxy.getSelectedEdgeViews(curNetView);
 				values = getDistinctLockedValues(vp, selectedEdgeViews);
-				updateVpInfoLockedState(model, values, selectedEdgeViews);
+				updateVpInfoLockedState(model, values);
 			} else if (vp.getTargetDataType() == CyNetwork.class) {
 				var curNetView = vmProxy.getCurrentNetworkView();
 				var selectedNetViews = curNetView != null ? Collections.singleton((View<CyNetwork>)curNetView) : Collections.EMPTY_SET;
 				values = getDistinctLockedValues(vp, selectedNetViews);
-				updateVpInfoLockedState(model, values, selectedNetViews);
+				updateVpInfoLockedState(model, values);
 			}
 			
 			// Create View
@@ -1413,29 +1419,45 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 		}
 	}
 	
-	@SuppressWarnings("rawtypes")
+	/**
+	 * The values are computed in the calling thread, because checking all the views of a large selection 
+	 * takes too long for the EDT. Results that have been superseded by a newer request are dropped.
+	 */
 	private <S extends CyIdentifiable> void updateLockedValues(Set<View<S>> selectedViews, Class<S> targetDataType) {
+		var latestRequest = lockedValuesRequests.computeIfAbsent(targetDataType, k -> new AtomicLong());
+		long request = latestRequest.incrementAndGet();
+		
+		var vps = new HashSet<VisualProperty<?>>();
+		
+		for (var sheet : vizMapperMainPanel.getVisualPropertySheets()) {
+			for (var item : sheet.getAllItems()) {
+				if (item.getModel().getTargetDataType() == targetDataType)
+					vps.add(item.getModel().getVisualProperty());
+			}
+		}
+		
+		var lockedValues = getDistinctLockedValues(vps, selectedViews, () -> latestRequest.get() != request);
+		
+		if (lockedValues == null)
+			return;
+		
 		invokeOnEDT(() -> {
-			var vpSheets = vizMapperMainPanel.getVisualPropertySheets();
+			if (latestRequest.get() != request)
+				return;
 			
-			for (var sheet : vpSheets) {
-				var vpItems = sheet.getAllItems();
-				
-				for (var item : vpItems) {
-					var model = item.getModel();
+			for (var sheet : vizMapperMainPanel.getVisualPropertySheets()) {
+				for (var item : sheet.getAllItems()) {
+					// Items created in the meantime already have the right value
+					var values = lockedValues.get(item.getModel().getVisualProperty());
 					
-					if (model.getTargetDataType() != targetDataType)
-						continue;
-					
-					Set values = getDistinctLockedValues(model.getVisualProperty(), selectedViews);
-					updateVpInfoLockedState(model, values, selectedViews);
+					if (values != null && item.getModel().getTargetDataType() == targetDataType)
+						updateVpInfoLockedState((VisualPropertySheetItemModel) item.getModel(), values);
 				}
 			}
 		});
 	}
 	
-	private <T, S extends CyIdentifiable> void updateVpInfoLockedState(VisualPropertySheetItemModel<T> model,
-			   Set<T> lockedValues, Set<View<S>> selectedViews) {
+	private <T> void updateVpInfoLockedState(VisualPropertySheetItemModel<T> model, Set<T> lockedValues) {
 		T value = null;
 		var state = LockedValueState.DISABLED;
 
@@ -1450,21 +1472,48 @@ public class VizMapperMediator extends Mediator implements LexiconStateChangedLi
 		model.setLockedValueState(state);
 	}
 	
-	private <T, S extends CyIdentifiable> Set<T> getDistinctLockedValues(VisualProperty<T> vp, Set<View<S>> views) {
-		var values = new HashSet<T>();
-
+	private static <S extends CyIdentifiable> Set<?> getDistinctLockedValues(VisualProperty<?> vp, Set<View<S>> views) {
+		return getDistinctLockedValues(Set.of(vp), views, () -> false).get(vp);
+	}
+	
+	/**
+	 * Returns up to two distinct locked values for each visual property, which is all we need.
+	 * A null value indicates that there is at least one view without a locked value.
+	 * 
+	 * @return null if it was cancelled
+	 */
+	static <S extends CyIdentifiable> Map<VisualProperty<?>, Set<Object>> getDistinctLockedValues(
+			Set<VisualProperty<?>> vps,
+			Set<View<S>> views,
+			BooleanSupplier cancelled
+	) {
+		var values = new HashMap<VisualProperty<?>, Set<Object>>();
+		
+		for (var vp : vps)
+			values.put(vp, new HashSet<>());
+		
+		// Visit each view only once, looking up the same view again for every property is much slower
+		var pending = new ArrayList<>(values.entrySet());
+		int count = 0;
+		
 		for (var view : views) {
-			if (view != null) {
-				if (view.isValueLocked(vp))
-					values.add(view.getVisualProperty(vp));
-				else
-					values.add(null); // To indicate that there is least one view without a locked value
-
-				if (values.size() > 1) // For our current purposes, two values is the max we need
-					break;
+			if (pending.isEmpty())
+				break;
+			if (++count % 10_000 == 0 && cancelled.getAsBoolean())
+				return null;
+			if (view == null)
+				continue;
+			
+			for (var iter = pending.iterator(); iter.hasNext();) {
+				var entry = iter.next();
+				var vp = entry.getKey();
+				entry.getValue().add(view.isValueLocked(vp) ? view.getVisualProperty(vp) : null);
+				
+				if (entry.getValue().size() > 1)
+					iter.remove();
 			}
 		}
-
+		
 		return values;
 	}
 	

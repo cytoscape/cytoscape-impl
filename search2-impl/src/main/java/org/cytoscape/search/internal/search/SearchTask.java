@@ -5,12 +5,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import org.apache.lucene.document.Document;
+import org.apache.lucene.index.BinaryDocValues;
+import org.apache.lucene.index.DocValues;
 import org.apache.lucene.index.IndexReader;
+import org.apache.lucene.index.LeafReaderContext;
 import org.apache.lucene.queryparser.classic.ParseException;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
-import org.apache.lucene.search.TopDocs;
+import org.apache.lucene.search.ScoreMode;
+import org.apache.lucene.search.SimpleCollector;
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.model.CyTable;
 import org.cytoscape.search.internal.index.SearchManager;
@@ -147,14 +150,26 @@ public class SearchTask extends AbstractTask implements ObservableTask {
 	
 	
 	private static List<String> runSearch(IndexReader reader, Query query) throws IOException {
-		var searcher = new IndexSearcher(reader);
-		TopDocs docs = searcher.search(query, 10_000_000);
-		var ids = new ArrayList<String>(docs.scoreDocs.length);
-		for(var sd : docs.scoreDocs) {
-			Document doc = reader.document(sd.doc);
-			String eleID = doc.get(SearchManager.INDEX_FIELD);
-			ids.add(eleID);
-		}
+		var ids = new ArrayList<String>();
+		
+		// We need every match and don't care about the ranking, so collect the keys directly.
+		new IndexSearcher(reader).search(query, new SimpleCollector() {
+			private BinaryDocValues keys;
+			
+			@Override
+			protected void doSetNextReader(LeafReaderContext context) throws IOException {
+				keys = DocValues.getBinary(context.reader(), SearchManager.INDEX_FIELD);
+			}
+			@Override
+			public void collect(int doc) throws IOException {
+				if(keys.advanceExact(doc))
+					ids.add(keys.binaryValue().utf8ToString());
+			}
+			@Override
+			public ScoreMode scoreMode() {
+				return ScoreMode.COMPLETE_NO_SCORES;
+			}
+		});
 		return ids;
 	}
 	

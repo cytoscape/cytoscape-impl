@@ -42,7 +42,7 @@ public class NetworkTableSearchBox extends SearchBox {
 			return null;
 		}
 		
-		return new NetworkTableSearchTask(searchManager, queryString, network, currentTable);
+		return new NetworkTableSearchTask(registrar, searchManager, queryString, network, currentTable);
 	}
 	
 }

@@ -1,7 +1,5 @@
 package org.cytoscape.search.internal.search;
 
-import java.util.Collection;
-
 /*
  * #%L
  * Cytoscape Search Impl (search-impl)
@@ -27,19 +25,24 @@ import java.util.Collection;
  */
 
 
-import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.function.LongPredicate;
 
-import org.cytoscape.model.CyEdge;
+import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.model.CyNetwork;
-import org.cytoscape.model.CyNode;
+import org.cytoscape.model.CyTable;
+import org.cytoscape.model.events.RowSetRecord;
+import org.cytoscape.model.events.RowsSetEvent;
 import org.cytoscape.work.AbstractTask;
 import org.cytoscape.work.TaskMonitor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Utility class that deselects and selects nodes/edges on a network
+ * Makes the nodes and edges found by a search the only selected ones in the network.
  *
  * @author churas
  */
@@ -47,20 +50,16 @@ public class NodeAndEdgeSelectorTask extends AbstractTask {
 
 	private static final Logger logger = LoggerFactory.getLogger(NodeAndEdgeSelectorTask.class);
 
-	/**
-	 * Denotes how frequently the code checks to see if the task
-	 * was cancelled when deselecting edges and nodes. A value of 50,000
-	 * means after deselecting 50,000 nodes or edges check the cancelled flag.
-	 */
-	public static final long UNSET_NETWORK_CHECK_CANCEL_FREQ = 50000;
+	/** How many rows to change between progress updates. */
 	public static final int PROGRESS_UPDATE_FREQ = 10000;
 	
-
+	private final CyEventHelper eventHelper;
 	private final CyNetwork network;
 	private final SearchResults searchResults;
 	
 	
-	public NodeAndEdgeSelectorTask(CyNetwork network, SearchResults searchResults) {
+	public NodeAndEdgeSelectorTask(CyEventHelper eventHelper, CyNetwork network, SearchResults searchResults) {
+		this.eventHelper = eventHelper;
 		this.network = network;
 		this.searchResults = searchResults;
 	}
@@ -71,195 +70,102 @@ public class NodeAndEdgeSelectorTask extends AbstractTask {
 	}
 	
 	/**
-	 * Unselects nodes and edges on {@code network} and then selects nodes and edges on
-	 * that {@code network} as found in {@code searchResults}. If the {@code network}
-	 * is null or has no nodes this method just returns. If {@code task.isCancelled()} is
-	 * {@code true} this method returns immediately and can leave the {@code network} in an inconsistent
-	 * state
-	 * @param network The network to adjust selections on
-	 * @param searchResults the nodes and edges to select
-	 * @param task Task this is running under
-	 * @param tm monitor used to let caller know status
+	 * Selects the nodes and edges found in the search results and unselects all the others.
+	 * If the network is null or has no nodes this method just returns. If the task is cancelled
+	 * the selection can be left partly updated.
 	 */
 	public void selectNodesAndEdges(TaskMonitor tm) {
-		if (network == null || network.getNodeList().size() == 0)
+		if (network == null || network.getNodeCount() == 0)
 			return;
 
-		List<String> nodeHits = searchResults.getResultsFor(network.getDefaultNodeTable());
-		List<String> edgeHits = searchResults.getResultsFor(network.getDefaultEdgeTable());
+		CyTable nodeTable = network.getDefaultNodeTable();
+		CyTable edgeTable = network.getDefaultEdgeTable();
+		Set<Long> nodeHits = getHits(nodeTable);
+		Set<Long> edgeHits = getHits(edgeTable);
+		boolean noHits = nodeHits.isEmpty() && edgeHits.isEmpty();
 		
-		int nodeHitCount = nodeHits == null ? 0 : nodeHits.size();
-		int edgeHitCount = edgeHits == null ? 0 : edgeHits.size();
-		
-		if (nodeHitCount == 0 && edgeHitCount == 0) {
+		if (noHits)
 			tm.setStatusMessage("Could not find any match.");
-			unselectNodesAndEdges(tm);
-			tm.setTitle("Search Finished");
-			tm.setProgress(1.0);
-			return;
-		}
-		if (!unselectNodesAndEdges(tm)) {
-			return;
-		}
-		String nodeplural = "s";
-		if (nodeHitCount == 1) {
-			nodeplural = "";
-		}
-		String edgeplural = "s";
-		if (edgeHitCount == 1) {
-			edgeplural = "";
-		}
-		tm.setStatusMessage("Selecting " + nodeHitCount + " node" + nodeplural + " and " + edgeHitCount + " edge" + edgeplural);
+		else
+			tm.setStatusMessage("Selecting " + count(nodeHits, "node") + " and " + count(edgeHits, "edge"));
 
-		int totalHitCount = nodeHitCount + edgeHitCount;
 		long startTime = System.currentTimeMillis();
-		selectNodes(nodeHits, nodeHitCount, totalHitCount, tm);
-		selectEdges(edgeHits, edgeHitCount, totalHitCount, tm);
+		tm.setProgress(0.0);
+		updateSelection(nodeTable, nodeHits, suid -> network.getNode(suid) != null, tm);
+		updateSelection(edgeTable, edgeHits, suid -> network.getEdge(suid) != null, tm);
 		
-		if (cancelled) {
+		if (cancelled)
 			return;
-		}
-		tm.setStatusMessage("Selecting " + nodeHitCount + " nodes and "
-                             + edgeHitCount + " edges completed in "
-		                     + Long.toString(System.currentTimeMillis() - startTime) + " ms");
-	}
-
-	/**
-	 * Unselects any selected nodes
-	 * @param network The network with nodes to unselect
-	 * @param task Invoking task used to see if this method should return early
-	 * @return true upon success or false if method exited early cause {@code task.isCancelled()} returned true
-	 */
-	private boolean unselectNodes(TaskMonitor taskMonitor) {
-		taskMonitor.setStatusMessage("Unsetting any existing selected nodes");
-		long startTime = System.currentTimeMillis();
-		//bypassing CyTableUtil to skip the allocation of a new ArrayList
-		Collection<Long> suids = network.getDefaultNodeTable().getMatchingKeys(CyNetwork.SELECTED, true, Long.class);
-		long counter = 0;
-		int numNodes = suids.size();
-		taskMonitor.setProgress(0.0);
-		for (Long suid : suids) {
-			CyNode n = network.getNode(suid);
-			if (n == null) {
-				continue;
-			}
-			network.getRow(n).set(CyNetwork.SELECTED,false);
-			counter += 1;
-			if (counter % UNSET_NETWORK_CHECK_CANCEL_FREQ == 0) {
-				if (cancelled)
-					return false;
-			}
-			if (counter % PROGRESS_UPDATE_FREQ == 0) {
-				taskMonitor.setProgress((double)counter / (double)numNodes);
-			}
-		}
-		taskMonitor.setStatusMessage("Unsetting any existing selected nodes completed in " + Long.toString(System.currentTimeMillis() - startTime) + " ms");
-
-		return true;
+		
+		if (noHits)
+			tm.setTitle("Search Finished");
+		else
+			tm.setStatusMessage("Selecting " + count(nodeHits, "node") + " and " + count(edgeHits, "edge")
+					+ " completed in " + (System.currentTimeMillis() - startTime) + " ms");
+		tm.setProgress(1.0);
 	}
 	
-	/**
-	 * Unselects any selected edges
-	 * @param network The network with edges to unselect
-	 * @param task Invoking task used to see if this method should return early
-	 * @return true upon success or false if method exited early cause {@code task.isCancelled()} returned true
-	 */
-	private boolean unselectEdges(TaskMonitor taskMonitor) {
-		taskMonitor.setStatusMessage("Unsetting any existing selected edges");
-		long startTime = System.currentTimeMillis();
-		//bypassing CyTableUtil to skip the allocation of a new ArrayList
-		Collection<Long> suids = network.getDefaultEdgeTable().getMatchingKeys(CyNetwork.SELECTED, true, Long.class);
-		long counter = 0;
-		taskMonitor.setProgress(0.0);
-		int numEdges = suids.size();
-		for (Long suid: suids) {
-			CyEdge e = network.getEdge(suid);
-			if (e == null) {
-				continue;
-			}
-			network.getRow(e).set(CyNetwork.SELECTED, false);
-			counter += 1;
-			if (counter % UNSET_NETWORK_CHECK_CANCEL_FREQ == 0) {
-				if (cancelled)
-					return false;
-			}
-			if (counter % PROGRESS_UPDATE_FREQ == 0) {
-				taskMonitor.setProgress((double)counter / (double)numEdges);
-			}
-		}
-		taskMonitor.setStatusMessage("Unsetting any existing selected edges completed in " + Long.toString(System.currentTimeMillis() - startTime) + " ms");
-		return true;
+	private static String count(Set<Long> hits, String name) {
+		return hits.size() + " " + name + (hits.size() == 1 ? "" : "s");
 	}
 	
-	/**
-	 * Unselects any selected nodes and edges. If task is cancelled this method
-	 * will return and there is no guarantee that all edges/nodes have been
-	 * unselected
-	 * @param taskMonitor
-	 */
-	private boolean unselectNodesAndEdges(TaskMonitor taskMonitor) {
-		if (!this.unselectNodes(taskMonitor))
-			return false;
-		if (!this.unselectEdges(taskMonitor))
-			return false;
-		return true;
+	private Set<Long> getHits(CyTable table) {
+		List<String> ids = searchResults.getResultsFor(table);
+		if (ids == null)
+			return Set.of();
+		
+		var hits = new HashSet<Long>(ids.size() * 2);
+		for (String id : ids)
+			hits.add(Long.valueOf(id));
+		return hits;
 	}
 
 	/**
-	 * Iterates through the list of {@code nodeHits} and selects those nodes
-	 * in the {@code network} passed in
-	 * @param nodeHits list of node hits
-	 * @param nodeHitCount number of elements in nodeHits
-	 * @param network network to update
-	 * @param task the task requesting the update
-	 * @param taskMonitor task monitor that updates the user as to status
+	 * Changes only the rows whose selection state is wrong, then fires one event for all of them.
+	 * With one event per batch of rows, every listener that looks at the whole selection would do so 
+	 * many times over, which is very slow in large networks (CYTOSCAPE-13122).
 	 */
-	private void selectNodes(final List<String> nodeHits, int nodeHitCount, int totalHitCount, TaskMonitor taskMonitor) {
-		if(nodeHits == null)
-			return;
-		final Iterator<String> nodeIt = nodeHits.iterator();
-		int counter = 0;
-		taskMonitor.setProgress(0.0);
-		while (nodeIt.hasNext() && !cancelled) {
-			int currESPIndex = Integer.parseInt(nodeIt.next());
-			CyNode currNode = network.getNode(currESPIndex);
-
-			if (currNode != null)
-				network.getRow(currNode).set(CyNetwork.SELECTED, true);
-			else
-				logger.warn("Unknown node identifier " + (currESPIndex));
-			counter++;
-			if (counter % PROGRESS_UPDATE_FREQ == 0)
-				taskMonitor.setProgress(counter / totalHitCount);
-		}
-	}
-	
-	/**
-	 * Iterates through the list of {@code edgeHits} and selects those nodes
-	 * in the {@code network} passed in
-	 * @param edgeHits list of edge hits
-	 * @param edgeHitCount number of elements in edgeHits
-	 * @param network network to update
-	 * @param task the task requesting the update
-	 * @param taskMonitor task monitor that updates the user as to status
-	 */
-	private void selectEdges(final List<String> edgeHits, int edgeHitCount, int totalHitCount, TaskMonitor taskMonitor) {
-		if(edgeHits == null)
-			return;
-		final Iterator<String> edgeIt = edgeHits.iterator();
-		int counter = totalHitCount - edgeHitCount;
-
-		while (edgeIt.hasNext() && !cancelled) {
-			int currESPIndex = Integer.parseInt(edgeIt.next());
-			CyEdge currEdge = network.getEdge(currESPIndex);
+	private void updateSelection(CyTable table, Set<Long> hits, LongPredicate exists, TaskMonitor tm) {
+		var selected = new HashSet<Long>(table.getMatchingKeys(CyNetwork.SELECTED, true, Long.class));
+		var changes = new ArrayList<RowSetRecord>();
+		
+		eventHelper.silenceEventSource(table);
+		try {
+			int total = selected.size() + hits.size();
+			int counter = 0;
 			
-			if (currEdge != null)
-				network.getRow(currEdge).set(CyNetwork.SELECTED, true);
-			else
-				logger.warn("Unknown edge identifier " + (currESPIndex));
-			counter++;
-			if (counter % PROGRESS_UPDATE_FREQ == 0)
-				taskMonitor.setProgress(counter / totalHitCount);
+			for (Long suid : selected) {
+				if (cancelled)
+					break;
+				if (!hits.contains(suid) && exists.test(suid))
+					changes.add(setSelected(table, suid, Boolean.FALSE));
+				if (++counter % PROGRESS_UPDATE_FREQ == 0)
+					tm.setProgress((double) counter / total);
+			}
+			for (Long suid : hits) {
+				if (cancelled)
+					break;
+				if (!selected.contains(suid)) {
+					if (exists.test(suid))
+						changes.add(setSelected(table, suid, Boolean.TRUE));
+					else
+						logger.warn("Unknown node or edge identifier " + suid);
+				}
+				if (++counter % PROGRESS_UPDATE_FREQ == 0)
+					tm.setProgress((double) counter / total);
+			}
+		} finally {
+			eventHelper.unsilenceEventSource(table);
 		}
+		
+		// Also when cancelled, the rest of Cytoscape must know about the rows that were already changed.
+		if (!changes.isEmpty())
+			eventHelper.fireEvent(new RowsSetEvent(table, changes));
+	}
+	
+	private static RowSetRecord setSelected(CyTable table, Long suid, Boolean value) {
+		var row = table.getRow(suid);
+		row.set(CyNetwork.SELECTED, value);
+		return new RowSetRecord(row, CyNetwork.SELECTED, value, value);
 	}
 }

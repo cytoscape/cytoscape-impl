@@ -177,7 +177,7 @@ public class QueryTest {
 	}
 	
 	private SearchResults queryIndex(String query) {
-		var searchTask = new NetworkTableSearchTask(searchManager, query, network);
+		var searchTask = new NetworkTableSearchTask(mock(CyServiceRegistrar.class), searchManager, query, network);
 		var results = searchTask.runQuery(mock(TaskMonitor.class));
 		assertEquals("Error running search", Status.SUCCESS, results.getStatus());
 		return results;

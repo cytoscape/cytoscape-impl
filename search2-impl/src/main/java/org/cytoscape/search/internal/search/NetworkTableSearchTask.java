@@ -1,8 +1,10 @@
 package org.cytoscape.search.internal.search;
 
+import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyTable;
 import org.cytoscape.search.internal.index.SearchManager;
+import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.work.TaskMonitor;
 
 /**
@@ -10,21 +12,24 @@ import org.cytoscape.work.TaskMonitor;
  */
 public class NetworkTableSearchTask extends SearchTask {
 
+	private final CyServiceRegistrar registrar;
 	private final CyNetwork network;
 	
 	/**
 	 * Its assumed that the given table is from the given network.
 	 */
-	public NetworkTableSearchTask(SearchManager searchManager, String queryString, CyNetwork network, CyTable table) {
+	public NetworkTableSearchTask(CyServiceRegistrar registrar, SearchManager searchManager, String queryString, CyNetwork network, CyTable table) {
 		super(searchManager, queryString, table);
+		this.registrar = registrar;
 		this.network = network;
 	}
 
 	/**
 	 * Searches the default node and edge tables.
 	 */
-	public NetworkTableSearchTask(SearchManager searchManager, String queryString, CyNetwork network) {
+	public NetworkTableSearchTask(CyServiceRegistrar registrar, SearchManager searchManager, String queryString, CyNetwork network) {
 		super(searchManager, queryString, network.getDefaultNodeTable(), network.getDefaultEdgeTable());
+		this.registrar = registrar;
 		this.network = network;
 	}
 	
@@ -32,7 +37,8 @@ public class NetworkTableSearchTask extends SearchTask {
 	@Override
 	public void run(TaskMonitor tm) {
 		var results = super.runQuery(tm);
-		insertTasksAfterCurrentTask(new NodeAndEdgeSelectorTask(network, results));
+		var eventHelper = registrar.getService(CyEventHelper.class);
+		insertTasksAfterCurrentTask(new NodeAndEdgeSelectorTask(eventHelper, network, results));
 	}
 	
 	

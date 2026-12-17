@@ -32,7 +32,7 @@ public class NetworkSearchBox extends SearchBox {
 			return null;
 		}
 		
-		return new NetworkTableSearchTask(searchManager, queryString, currentNetwork);
+		return new NetworkTableSearchTask(registrar, searchManager, queryString, currentNetwork);
 	}
 	
 }

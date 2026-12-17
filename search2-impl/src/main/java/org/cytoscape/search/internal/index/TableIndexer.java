@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
+import org.apache.lucene.document.BinaryDocValuesField;
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.DoublePoint;
 import org.apache.lucene.document.Field;
@@ -15,6 +16,7 @@ import org.apache.lucene.document.StringField;
 import org.apache.lucene.document.TextField;
 import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.index.Term;
+import org.apache.lucene.util.BytesRef;
 import org.cytoscape.model.CyColumn;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyRow;
@@ -80,6 +82,7 @@ public class TableIndexer {
 		String identifier = String.valueOf(key);
 		
 		doc.add(new StringField(SearchManager.INDEX_FIELD, identifier, Field.Store.YES));
+		doc.add(new BinaryDocValuesField(SearchManager.INDEX_FIELD, new BytesRef(identifier))); // fast access to the key of a match
 		doc.add(new StringField(SearchManager.TYPE_FIELD, type.name(), Field.Store.YES));
 		
 		Set<String> attributeNames = CyTableUtil.getColumnNames(table);

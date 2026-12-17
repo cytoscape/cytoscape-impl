@@ -30,20 +30,28 @@ import static org.mockito.Mockito.verify;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
+import org.cytoscape.event.CyEventHelper;
 import org.cytoscape.model.CyEdge;
 import org.cytoscape.model.CyNetwork;
 import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTableUtil;
 import org.cytoscape.model.NetworkTestSupport;
+import org.cytoscape.model.events.RowsSetEvent;
 import org.cytoscape.search.internal.search.NodeAndEdgeSelectorTask;
 import org.cytoscape.search.internal.search.SearchResults;
 import org.cytoscape.work.TaskMonitor;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 
 public class NodeAndEdgeSelectorTaskTest {
 
+	private final CyEventHelper eventHelper = mock(CyEventHelper.class);
 
 	@Test
 	public void testNoHitsNothingSelectedBefore() {
@@ -54,7 +62,7 @@ public class NodeAndEdgeSelectorTaskTest {
 		network.getRow(node1).set(CyNetwork.NAME, "node1");
 
 		TaskMonitor mockMonitor = mock(TaskMonitor.class);
-		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(network, SearchResults.empty());
+		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(eventHelper, network, SearchResults.empty());
 		selector.selectNodesAndEdges(mockMonitor);
 
 		verify(mockMonitor).setStatusMessage("Could not find any match.");
@@ -77,13 +85,11 @@ public class NodeAndEdgeSelectorTaskTest {
 		network.getRow(node2).set(CyNetwork.SELECTED, true);
 
 		TaskMonitor mockMonitor = mock(TaskMonitor.class);
-		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(network, SearchResults.empty());
+		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(eventHelper, network, SearchResults.empty());
 		selector.selectNodesAndEdges(mockMonitor);
 
 		verify(mockMonitor).setStatusMessage("Could not find any match.");
-		verify(mockMonitor).setStatusMessage("Unsetting any existing selected nodes");
 		verify(mockMonitor).setTitle("Search Finished");
-		verify(mockMonitor, times(2)).setProgress(0.0);
 		verify(mockMonitor).setProgress(1.0);
 		assertEquals(0, CyTableUtil.getSelectedNodes(network).size());
 	}
@@ -103,7 +109,7 @@ public class NodeAndEdgeSelectorTaskTest {
 		SearchResults results = SearchResults.networkResults(network,
 				Arrays.asList(node1.getSUID().toString(), node2.getSUID().toString()), new ArrayList<String>());
 		
-		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(network, results);
+		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(eventHelper, network, results);
 		selector.selectNodesAndEdges(mockMonitor);
 
 		//verify(mockMonitor).setStatusMessage("Unsetting any existing network selections");
@@ -133,11 +139,9 @@ public class NodeAndEdgeSelectorTaskTest {
 				Arrays.asList(node1.getSUID().toString(), node2.getSUID().toString()), 
 				Arrays.asList(edge1.getSUID().toString()));
 		
-		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(network, results);
+		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(eventHelper, network, results);
 		selector.selectNodesAndEdges(mockMonitor);
 
-		verify(mockMonitor).setStatusMessage("Unsetting any existing selected nodes");
-		verify(mockMonitor).setStatusMessage("Unsetting any existing selected edges");
 
 		verify(mockMonitor).setStatusMessage("Selecting 2 nodes and 1 edge");
 		
@@ -169,13 +173,59 @@ public class NodeAndEdgeSelectorTaskTest {
 				Arrays.asList(node1.getSUID().toString(), node2.getSUID().toString()), 
 				Arrays.asList(edge1.getSUID().toString(), edge2.getSUID().toString()));
 		
-		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(network, results);
+		NodeAndEdgeSelectorTask selector = new NodeAndEdgeSelectorTask(eventHelper, network, results);
 		selector.selectNodesAndEdges(mockMonitor);
 
-		verify(mockMonitor).setStatusMessage("Unsetting any existing selected nodes");
-		verify(mockMonitor).setStatusMessage("Unsetting any existing selected edges");
 		verify(mockMonitor).setStatusMessage("Selecting 2 nodes and 2 edges");
 		assertEquals(2, CyTableUtil.getSelectedNodes(network).size());
 		assertEquals(2, CyTableUtil.getSelectedEdges(network).size());
+	}
+	
+	@Test
+	public void testOnlyChangedRowsInOneEvent() {
+		CyNetwork network = new NetworkTestSupport().getNetwork();
+		CyNode kept = network.addNode();
+		CyNode dropped = network.addNode();
+		CyNode added = network.addNode();
+		CyNode untouched = network.addNode();
+		CyEdge edge = network.addEdge(kept, dropped, false);
+		network.getRow(kept).set(CyNetwork.SELECTED, true);
+		network.getRow(dropped).set(CyNetwork.SELECTED, true);
+		network.getRow(edge).set(CyNetwork.SELECTED, true);
+		
+		SearchResults results = SearchResults.networkResults(network,
+				List.of(kept.getSUID().toString(), added.getSUID().toString()), 
+				List.of(edge.getSUID().toString()));
+		new NodeAndEdgeSelectorTask(eventHelper, network, results).selectNodesAndEdges(mock(TaskMonitor.class));
+		
+		assertEquals(Set.of(kept, added), Set.copyOf(CyTableUtil.getSelectedNodes(network)));
+		assertEquals(List.of(edge), CyTableUtil.getSelectedEdges(network));
+		
+		// One event for the nodes, and none for the edges because their selection was already right
+		var captor = ArgumentCaptor.forClass(RowsSetEvent.class);
+		verify(eventHelper, times(1)).fireEvent(captor.capture());
+		RowsSetEvent event = captor.getValue();
+		assertEquals(network.getDefaultNodeTable(), event.getSource());
+		var changes = new HashMap<Long,Object>();
+		for(var record : event.getPayloadCollection())
+			changes.put(record.getRow().get(CyNetwork.SUID, Long.class), record.getValue());
+		assertEquals(Map.of(dropped.getSUID(), false, added.getSUID(), true), changes);
+		
+		verify(eventHelper).silenceEventSource(network.getDefaultNodeTable());
+		verify(eventHelper).unsilenceEventSource(network.getDefaultNodeTable());
+	}
+	
+	@Test
+	public void testHitThatWasDeletedIsIgnored() {
+		CyNetwork network = new NetworkTestSupport().getNetwork();
+		CyNode node = network.addNode();
+		int rows = network.getDefaultNodeTable().getRowCount();
+		
+		SearchResults results = SearchResults.networkResults(network, 
+				List.of(node.getSUID().toString(), "999999999999"), List.of());
+		new NodeAndEdgeSelectorTask(eventHelper, network, results).selectNodesAndEdges(mock(TaskMonitor.class));
+		
+		assertEquals(List.of(node), CyTableUtil.getSelectedNodes(network));
+		assertEquals(rows, network.getDefaultNodeTable().getRowCount());
 	}
 }
