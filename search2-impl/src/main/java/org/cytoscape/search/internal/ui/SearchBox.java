@@ -130,6 +130,7 @@ public abstract class SearchBox extends JPanel {
 			<tr><td><b>name:YL</b></td><td>Search the "name" column for "YL"</td></tr>
 			<tr><td><b>GO\\:1232</b></td><td>Escape special characters and spaces with a backslash</td></tr>
 			<tr><td><b>pvalue:0.1</b></td><td>Numeric searches must include the column name</td></tr>
+			<tr><td><b>degree:1*</b></td><td>Search the "degree" column for numbers that start with "1"</td></tr>
 			<tr><td><b>pvalue:[0.2 TO 0.4]</b></td><td>Search the "pvalue" column for values between 0.2 and 0.4 inclusive</td></tr>
 			</table>
 			<br>

@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import org.cytoscape.model.CyEdge;
 import org.cytoscape.model.CyNetwork;
@@ -290,6 +291,73 @@ public class QueryTest {
 		results = queryIndex("YC* BAR? C???");
 		assertNodeHits(results, 1, 4, 5, 6, 12, 13, 16, 19);
 		assertEdgeHits(results, 16, 18, 19, 22, 23, 26, 29);
+	}
+	
+	
+	@Test
+	public void testNumericWildcardQueries() throws Exception { // CYTOSCAPE-13096
+		SearchResults results;
+		
+		results = queryIndex("degree.layout:9*");
+		assertNodeHits(results, 20);
+		results = queryIndex("degree.layout:?9");
+		assertNodeHits(results, 20);
+		results = queryIndex("degree.layout:*");
+		assertNodeHits(results, IntStream.rangeClosed(1, 21).toArray());
+		
+		// Case insensitive column name, decimals and negative numbers
+		results = queryIndex("edgebetweenness:484.3*");
+		assertEdgeHits(results, 24, 25, 28);
+		results = queryIndex("edgebetweenness:48?.?");
+		assertEdgeHits(results, 11, 15);
+		results = queryIndex("gal1RGexp:\\-0.65*");
+		assertNodeHits(results, 8, 11);
+		
+		// The column name is required for numbers
+		results = queryIndex("484.3*");
+		assertNodeHits(results);
+		assertEdgeHits(results);
+		
+		results = queryIndex("*:*");
+		assertEquals(21, results.getHitCount(network.getDefaultNodeTable()));
+		assertEquals(29, results.getHitCount(network.getDefaultEdgeTable()));
+	}
+	
+	
+	@Test
+	public void testNumericWildcardColumnTypes() throws Exception {
+		var nodeTable = network.getDefaultNodeTable();
+		nodeTable.createColumn("big", Double.class, false);
+		nodeTable.createColumn("long", Long.class, false);
+		nodeTable.createListColumn("list", Integer.class, false);
+		nodeTable.createColumn("other::degree.layout", String.class, false);
+		
+		var row1 = nodeTable.getRow(getSUID(nodeTable, 1));
+		var row9 = nodeTable.getRow(getSUID(nodeTable, 9));
+		row1.set("big", 1.5E10);
+		row9.set("big", 2.5E-12);
+		row1.set("long", 12345678901L);
+		row9.set("list", List.of(7, 1234));
+		row9.set("other::degree.layout", "98%");
+		searchManager.reindexTable(nodeTable).get();
+		
+		assertNodeHits(queryIndex("big:15000*"), 1);
+		assertNodeHits(queryIndex("big:1.5e*"), 1);
+		assertNodeHits(queryIndex("big:*E\\-12"), 9);
+		assertNodeHits(queryIndex("long:123*01"), 1);
+		assertNodeHits(queryIndex("list:12*"), 9);
+		
+		// Text and number columns with the same name in different namespaces
+		assertNodeHits(queryIndex("degree.layout:9*"), 9, 20);
+	}
+	
+	
+	@Test
+	public void testWildcardsInTextColumn() throws Exception {
+		assertNodeHits(queryIndex("dummyText:moun*"), 1, 14);
+		assertNodeHits(queryIndex("common:CLB?"), 4, 5);
+		assertNodeHits(queryIndex("common:clb*"), 4, 5);
+		assertNodeHits(queryIndex("nosuchcolumn:clb*"));
 	}
 	
 	

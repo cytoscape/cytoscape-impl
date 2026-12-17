@@ -1,6 +1,7 @@
 package org.cytoscape.search.internal.index;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +26,8 @@ import org.cytoscape.model.CyTableUtil;
 import org.cytoscape.search.internal.progress.ProgressMonitor;
 
 public class TableIndexer {
+	
+	private static final String NUMBER_TEXT_PREFIX = "CY_SEARCH2_NUMBER_TEXT:";
 	
 	
 	public static void indexTable(Index index, CyTable table, ProgressMonitor pm) throws IOException {
@@ -113,16 +116,22 @@ public class TableIndexer {
 			Integer attrValue = row.get(attrName, Integer.class);
 			if(attrValue != null) {
 				doc.add(new IntPoint(attrName, attrValue));
+				indexNumberAsText(doc, attrName, attrValue);
 			}
 		} else if(valueType == Long.class) {
 			Long attrValue = row.get(attrName, Long.class);
 			if(attrValue != null) {
 				doc.add(new LongPoint(attrName, attrValue));
+				// Wildcards are of no use for SUIDs, and every row has one, so save the time
+				if(!column.isPrimaryKey()) {
+					indexNumberAsText(doc, attrName, attrValue);
+				}
 			}
 		} else if(valueType == Double.class) {	
 			Double attrValue = row.get(attrName, Double.class);
 			if(attrValue != null) {
 				doc.add(new DoublePoint(attrName, attrValue));
+				indexNumberAsText(doc, attrName, attrValue);
 			}
 		} else if(valueType == Boolean.class) {
 			Boolean attrValue = row.get(attrName, Boolean.class);
@@ -139,10 +148,13 @@ public class TableIndexer {
 							doc.add(new TextField(attrName, (String)attrValue, Field.Store.NO));
 						} else if (listElementType == Integer.class) {
 							doc.add(new IntPoint(attrName, (Integer)attrValue));
+							indexNumberAsText(doc, attrName, (Number)attrValue);
 						} else if (listElementType == Long.class) {
 							doc.add(new LongPoint(attrName, (Long)attrValue));
+							indexNumberAsText(doc, attrName, (Number)attrValue);
 						} else if (listElementType == Double.class) {	
 							doc.add(new DoublePoint(attrName, (Double)attrValue));
+							indexNumberAsText(doc, attrName, (Number)attrValue);
 						} else if (listElementType == Boolean.class) {
 							doc.add(new StringField(attrName, String.valueOf(attrValue), Field.Store.NO));
 						}
@@ -151,6 +163,25 @@ public class TableIndexer {
 			}
 		}
 	}
-
+	
+	
+	/**
+	 * Wildcards only work on text, so numbers are also indexed as text, but in a separate field
+	 * because a search that doesn't name a column must not start matching numbers.
+	 */
+	private static void indexNumberAsText(Document doc, String attrName, Number value) {
+		String fieldName = getNumberTextField(attrName);
+		String text = value.toString().toLowerCase(); // Queries are converted to lower case
+		doc.add(new StringField(fieldName, text, Field.Store.NO));
+		
+		// Very large and small doubles look like 1.5E7, they should also be found as 15000000
+		if(text.indexOf('e') >= 0) {
+			doc.add(new StringField(fieldName, new BigDecimal(text).toPlainString(), Field.Store.NO));
+		}
+	}
+	
+	static String getNumberTextField(String attrName) {
+		return NUMBER_TEXT_PREFIX + attrName;
+	}
 
 }

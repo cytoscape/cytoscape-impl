@@ -1,5 +1,8 @@
 package org.cytoscape.search.internal.index;
 
+import static java.util.stream.Collectors.toList;
+
+import java.util.List;
 import java.util.Set;
 
 import org.apache.lucene.analysis.Analyzer;
@@ -165,6 +168,46 @@ public class CustomMultiFieldQueryParser extends MultiFieldQueryParser {
 			throw new ParseException(e.getMessage());
 		}
 		return super.getRangeQuery(field, part1, part2, startInclusive, endInclusive);
+	}
+	
+	
+	/**
+	 * Support for wildcards in numeric columns, for example "degree:1*".
+	 */
+	@Override
+	protected Query getPrefixQuery(String field, String termStr) throws ParseException {
+		var builder = new BooleanQuery.Builder();
+		for(String name : getWildcardFields(field)) {
+			builder.add(super.getPrefixQuery(name, termStr), BooleanClause.Occur.SHOULD);
+		}
+		return builder.build();
+	}
+	
+	@Override
+	protected Query getWildcardQuery(String field, String termStr) throws ParseException {
+		if("*".equals(field)) // "*:*" means match everything
+			return super.getWildcardQuery(field, termStr);
+		
+		var builder = new BooleanQuery.Builder();
+		for(String name : getWildcardFields(field)) {
+			builder.add(super.getWildcardQuery(name, termStr), BooleanClause.Occur.SHOULD);
+		}
+		return builder.build();
+	}
+	
+	private List<String> getWildcardFields(String field) {
+		// field == null means its a multi-field query, those don't search numbers
+		if(field == null)
+			return List.of(fields.getFields());
+		
+		return fields.getAltNames(field).stream()
+			.map(name -> isNumeric(name) ? TableIndexer.getNumberTextField(name) : name)
+			.collect(toList());
+	}
+	
+	private boolean isNumeric(String name) {
+		Class<?> type = fields.getType(name);
+		return type != null && Number.class.isAssignableFrom(type);
 	}
 	
 }
