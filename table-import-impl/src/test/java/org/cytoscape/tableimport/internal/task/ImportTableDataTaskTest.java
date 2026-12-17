@@ -275,7 +275,98 @@ public class ImportTableDataTaskTest {
 		assertEquals(settings.newTableName(), task.newTableName);
 	}
 
+	// ---- CYTOSCAPE-13204: collection import when networks have their own columns with the same name ----
+
+	@Test
+	public void testCollectionImportIsRefusedIfOnlySomeNetworksHaveTheColumn() throws Exception {
+		var net1 = createNetwork("File A", "File B");
+		var net2 = addNetworkToCollection(net1);
+		setLocalValue(net1, "File A", "original");
+		var task = newTask(ImportTableDataTask.NETWORK_COLLECTION, createSourceTable());
+
+		try {
+			task.run(tm);
+			fail("Expected the import to be refused");
+		} catch (IllegalArgumentException e) {
+			assertTrue(e.getMessage(), e.getMessage().contains("Column '" + NEW_COL + "'"));
+			assertTrue(e.getMessage(), e.getMessage().contains("'Network'"));
+			assertFalse(e.getMessage(), e.getMessage().contains("'Network 2'"));
+		}
+
+		assertEquals("original", getNodeValue(net1, "File A"));
+		assertNull(getNodeValue(net1, "File B"));
+		assertColumnAbsent(net2);
+	}
+
+	@Test
+	public void testCollectionImportUpdatesColumnThatAllNetworksHave() throws Exception {
+		var net1 = createNetwork("File A", "Unrelated");
+		var net2 = addNetworkToCollection(net1);
+		setLocalValue(net1, "File A", "original 1");
+		setLocalValue(net2, "File A", "original 2");
+
+		var task = runImport(ImportTableDataTask.NETWORK_COLLECTION);
+
+		assertEquals("summary", getNodeValue(net1, "File A"));
+		assertEquals("summary", getNodeValue(net2, "File A"));
+		assertFalse(task.isNothingImported());
+		verify(tm).setStatusMessage("Copied 2 rows"); // One in each network
+		verify(tm, never()).showMessage(any(), anyString());
+		verify(tm, never()).showMessage(any(), anyString(), anyInt());
+	}
+
+	@Test
+	public void testHiddenNetworksDoNotBlockCollectionImport() throws Exception {
+		var net = createNetwork("File A");
+		setLocalValue(net, "File A", "original");
+		// Not registered with the network manager, like the networks inside groups
+		netSupport.getRootNetworkFactory().getRootNetwork(net).addSubNetwork(net.getNodeList(), List.of());
+
+		runImport(ImportTableDataTask.NETWORK_COLLECTION);
+
+		assertEquals("summary", getNodeValue(net, "File A"));
+	}
+
+	@Test
+	public void testCollectionImportUpdatesSharedColumn() throws Exception {
+		var net1 = createNetwork("File A");
+		var net2 = addNetworkToCollection(net1);
+
+		// The second time, the shared column already exists
+		runImport(ImportTableDataTask.NETWORK_COLLECTION);
+		runImport(ImportTableDataTask.NETWORK_COLLECTION);
+
+		assertEquals("summary", getNodeValue(net1, "File A"));
+		assertEquals("summary", getNodeValue(net2, "File A"));
+	}
+
 	// ---- helpers ----
+
+	/** Adds another network with the same nodes to the collection. */
+	private CyNetwork addNetworkToCollection(CyNetwork net) {
+		var root = netSupport.getRootNetworkFactory().getRootNetwork(net);
+		var net2 = root.addSubNetwork(net.getNodeList(), List.of());
+		net2.getRow(net2).set(CyNetwork.NAME, "Network 2");
+
+		for (var node : net.getNodeList())
+			net2.getRow(node).set(CyNetwork.NAME, net.getRow(node).get(CyNetwork.NAME, String.class));
+
+		netSupport.getNetworkManager().addNetwork(net2, false);
+
+		return net2;
+	}
+
+	private void setLocalValue(CyNetwork net, String nodeName, String value) {
+		var table = net.getTable(CyNode.class, CyNetwork.LOCAL_ATTRS);
+
+		if (table.getColumn(NEW_COL) == null)
+			table.createColumn(NEW_COL, String.class, false);
+
+		for (var row : table.getAllRows()) {
+			if (nodeName.equals(row.get(CyNetwork.NAME, String.class)))
+				row.set(NEW_COL, value);
+		}
+	}
 
 	private CyNetwork createNetwork(String... nodeNames) {
 		var net = netSupport.getNetwork();

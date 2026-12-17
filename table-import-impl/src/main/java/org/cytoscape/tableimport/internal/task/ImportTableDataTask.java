@@ -605,6 +605,9 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 		int rowsCopied = 0;
 
 		if (where.matches(NETWORK_COLLECTION)) {
+			if (byReader)
+				checkColumnConflicts(tableType); // Before any data is changed
+
 			int localRowsCopied = 0;
 
 			try {
@@ -627,6 +630,9 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 
 			if (rowsCopied > 0) {
 				tm.setStatusMessage("Copied " + rowsCopied + " rows");
+			} else if (localRowsCopied > 0) {
+				// All the networks already had their own columns with these names, so there was no shared one to create
+				tm.setStatusMessage("Copied " + localRowsCopied + " rows");
 			} else if (retryOffered) {
 				tm.showMessage(TaskMonitor.Level.WARN, NO_ROWS_MESSAGE);
 			} else {
@@ -771,6 +777,57 @@ public class ImportTableDataTask extends AbstractTask implements TunableValidato
 			}
 		}
 		return rowsCopied;
+	}
+
+	/**
+	 * A shared column cannot be created if a network in the collection already has its own column with the same name.
+	 * That's fine if all the networks have it, because the data is then imported to each one of them. But if only some
+	 * of them do, the import would replace the data in those ones and add unrelated columns to the others.
+	 * 
+	 * @throws IllegalArgumentException if any of the columns to import is local to only some of the networks
+	 */
+	private void checkColumnConflicts(TableType tableType) {
+		var rootNet = name2RootMap.get(targetNetworkCollection.getSelectedValue());
+		
+		if (rootNet == null || reader.getTables() == null)
+			return;
+		
+		var sharedTable = getTable(rootNet, tableType, CyRootNetwork.SHARED_DEFAULT_ATTRS);
+		
+		if (sharedTable == null)
+			return;
+		
+		// Ignore hidden networks, such as the ones that are created for groups
+		var netMgr = serviceRegistrar.getService(CyNetworkManager.class);
+		var networks = rootNet.getSubNetworkList().stream().filter(n -> netMgr.networkExists(n.getSUID())).toList();
+		var conflicts = new ArrayList<String>();
+		
+		for (var sourceTable : reader.getTables()) {
+			for (var col : sourceTable.getColumns()) {
+				var name = col.getName();
+				
+				if (col == sourceTable.getPrimaryKey() || sharedTable.getColumn(name) != null)
+					continue;
+				
+				var owners = new ArrayList<String>();
+				
+				for (var net : networks) {
+					var table = getTable(net, tableType, CyNetwork.LOCAL_ATTRS);
+					
+					if (table != null && table.getColumn(name) != null)
+						owners.add("'" + net.getRow(net).get(CyNetwork.NAME, String.class) + "'");
+				}
+				
+				if (!owners.isEmpty() && owners.size() < networks.size())
+					conflicts.add("Column '" + name + "' already exists only in: " + String.join(", ", owners) + ".");
+			}
+		}
+		
+		if (!conflicts.isEmpty())
+			throw new IllegalArgumentException("Nothing was imported, because some columns cannot be added to the whole"
+					+ " network collection.\n" + String.join("\n", conflicts)
+					+ "\nRename or delete the existing column, rename the imported one,"
+					+ " or import the data to selected networks only.");
 	}
 
 	private int mapTableToDefaultAttrs(TableType tableType) {
