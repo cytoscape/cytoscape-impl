@@ -9,6 +9,8 @@ import org.cytoscape.view.vizmap.VisualStyleFactory;
 import org.cytoscape.view.vizmap.internal.mappings.ContinuousMappingFactory;
 import org.cytoscape.view.vizmap.internal.mappings.DiscreteMappingFactory;
 import org.cytoscape.view.vizmap.internal.mappings.PassthroughMappingFactory;
+import org.cytoscape.view.model.events.TableViewAddedListener;
+import org.cytoscape.view.model.events.TableViewChangedListener;
 import org.cytoscape.view.vizmap.mappings.ValueTranslator;
 import org.osgi.framework.BundleContext;
 
@@ -66,6 +68,12 @@ public class CyActivator extends AbstractCyActivator {
 			props.setProperty("mapping.type", "passthrough");
 			registerService(bc, pmFactory, VisualMappingFunctionFactory.class, props);
 			registerServiceListener(bc, pmFactory::addValueTranslator, pmFactory::removeValueTranslator, ValueTranslator.class);
+		}
+		
+		{
+			var formatListener = new ColumnFormatChangeListener(serviceRegistrar);
+			registerService(bc, formatListener, TableViewChangedListener.class);
+			registerService(bc, formatListener, TableViewAddedListener.class);
 		}
 		
 		VisualStyleFactoryImpl visualStyleFactory = new VisualStyleFactoryImpl(serviceRegistrar, pmFactory);

@@ -139,7 +139,12 @@ public class TableRenderer implements CyDisposable {
 	public void setColumnFormat(String name, String format) {
 		var colView = getTableView().getColumnView(name);
 		
-		if (colView != null)
+		if (colView == null)
+			return;
+		
+		if (format == null || format.isBlank())
+			colView.clearValueLock(COLUMN_FORMAT);
+		else
 			colView.setLockedValue(COLUMN_FORMAT, new CellFormat(format));
 	}
 	

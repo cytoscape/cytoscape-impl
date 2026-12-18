@@ -297,7 +297,7 @@ public class SetColumnFormatDialog extends JDialog {
 
 				@Override
 				public void actionPerformed(ActionEvent e) {
-//					tableColumnModel.setColumnFormat(targetAttrName, null);
+					tableRenderer.setColumnFormat(targetAttrName, null);
 					dispose();
 				}
 			});

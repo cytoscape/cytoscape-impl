@@ -64,10 +64,10 @@ public class PassthroughMappingFactory implements VisualMappingFunctionFactory {
 
 		if (translator != null)
 			return new PassthroughMappingImpl<>(attributeName, attrValueType, vp, (ValueTranslator<K, V>) translator,
-					eventHelper);
+					eventHelper, serviceRegistrar);
 		else
 			return new PassthroughMappingImpl<>(attributeName, attrValueType, vp,
-					(ValueTranslator<K, V>) DEFAULT_TRANSLATOR, eventHelper);
+					(ValueTranslator<K, V>) DEFAULT_TRANSLATOR, eventHelper, serviceRegistrar);
 	}
 
 	@Override
