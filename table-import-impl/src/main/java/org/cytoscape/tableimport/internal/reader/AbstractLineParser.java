@@ -31,7 +31,7 @@ import static org.cytoscape.tableimport.internal.util.AttributeDataType.TYPE_LON
 
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
-import java.text.ParseException;
+import java.text.ParsePosition;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -80,11 +80,15 @@ public abstract class AbstractLineParser {
 						// DecimalFormat doesn't support using 'e' as a separator between the mantissa and the exponent
 						String s1 = s.replace('e','E');
 						
-						try {
-							return df.parse(s1.trim()).doubleValue();
-						} catch (ParseException pe) {
-							value = createInvalidNumberEquation(s1.trim(), type);
-						}
+						// parse() alone accepts a valid prefix, such as "1.5abc"
+						var pos = new ParsePosition(0);
+						var number = df.parse(s1.trim(), pos);
+						
+						if (number != null && pos.getIndex() == s1.trim().length())
+							return number.doubleValue();
+						
+						// Not the text: it is not a number (CYTOSCAPE-13117)
+						return createInvalidNumberEquation(s.trim(), type);
 
 					case TYPE_STRING:   return s.trim();
 	

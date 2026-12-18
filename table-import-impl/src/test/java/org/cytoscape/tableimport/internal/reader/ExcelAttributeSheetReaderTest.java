@@ -7,6 +7,7 @@ import static org.junit.Assert.assertEquals;
 import static org.mockito.Mockito.mock;
 
 import org.apache.poi.ss.usermodel.Row;
+import org.cytoscape.tableimport.internal.util.AttributeDataType;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.cytoscape.service.util.CyServiceRegistrar;
@@ -91,5 +92,11 @@ public class ExcelAttributeSheetReaderTest {
 		assertEquals("2017", reader.formatCell(row.getCell(0), TYPE_INTEGER));
 		assertEquals("2017.0", reader.formatCell(row.getCell(0), TYPE_FLOATING));
 		assertEquals("2018", reader.formatCell(row.getCell(2), TYPE_INTEGER));
+	}
+
+	@Test
+	public void testDecimalsInIntegerColumnAreNotTruncated() { // CYTOSCAPE-13117
+		assertEquals("3.5", reader.formatCell(row.getCell(1), TYPE_INTEGER));
+		assertEquals("3.5", reader.formatCell(row.getCell(1), AttributeDataType.TYPE_LONG));
 	}
 }

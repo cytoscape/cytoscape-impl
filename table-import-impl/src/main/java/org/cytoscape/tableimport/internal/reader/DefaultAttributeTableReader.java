@@ -179,6 +179,11 @@ public class DefaultAttributeTableReader implements TextTableReader {
 	}
 
 	@Override
+	public List<String> getConversionWarnings() {
+		return parser.getConversionWarnings();
+	}
+
+	@Override
 	public String getReport() {
 		final StringBuilder sb = new StringBuilder();
 		final Map<String, Object> invalid = parser.getInvalidMap();

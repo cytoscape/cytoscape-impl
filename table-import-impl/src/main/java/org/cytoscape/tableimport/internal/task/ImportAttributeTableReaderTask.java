@@ -207,6 +207,10 @@ public class ImportAttributeTableReaderTask extends AbstractTask implements CyTa
 			e.printStackTrace();
 		}
 		
+		// Tell the user about values that did not fit their column's type (CYTOSCAPE-13117)
+		for (var warning : this.reader.getConversionWarnings())
+			tm.showMessage(TaskMonitor.Level.WARN, warning);
+		
 		tm.setProgress(1.0);
 	}
 

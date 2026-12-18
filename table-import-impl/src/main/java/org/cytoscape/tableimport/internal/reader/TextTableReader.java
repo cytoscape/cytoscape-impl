@@ -56,4 +56,12 @@ public interface TextTableReader {
 	public String getReport();
 	
 	public MappingParameter getMappingParameter();
+	
+	/**
+	 * Returns messages for the user about values that did not fit their column's type,
+	 * after {@link #readTable(CyTable)}.
+	 */
+	public default List<String> getConversionWarnings() {
+		return List.of();
+	}
 }

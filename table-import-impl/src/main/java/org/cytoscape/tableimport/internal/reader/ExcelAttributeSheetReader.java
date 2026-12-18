@@ -98,11 +98,18 @@ public class ExcelAttributeSheetReader implements TextTableReader {
 			}
 			BigDecimal val = BigDecimal.valueOf(cell.getNumericCellValue());
 
-			if (cellDT == AttributeDataType.TYPE_INTEGER) {
-				return String.valueOf(val.intValue());
-			}
-			if (cellDT == AttributeDataType.TYPE_LONG) {
+			// A number that doesn't fit the column's type is passed as it is, not truncated,
+			// so the parser can use a wider type for the column (CYTOSCAPE-13117)
+			boolean integral = val.signum() == 0 || val.stripTrailingZeros().scale() <= 0;
+			
+			if (cellDT == AttributeDataType.TYPE_INTEGER && integral) {
 				return String.valueOf(val.longValue());
+			}
+			if (cellDT == AttributeDataType.TYPE_LONG && integral) {
+				return String.valueOf(val.longValue());
+			}
+			if (cellDT == AttributeDataType.TYPE_INTEGER || cellDT == AttributeDataType.TYPE_LONG) {
+				return val.toPlainString();
 			}
 			if (cellDT == AttributeDataType.TYPE_FLOATING) {
 				return String.valueOf(val.doubleValue());
@@ -168,6 +175,11 @@ public class ExcelAttributeSheetReader implements TextTableReader {
 		}
 
 		return cells;
+	}
+
+	@Override
+	public List<String> getConversionWarnings() {
+		return parser.getConversionWarnings();
 	}
 
 	@Override
