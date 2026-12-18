@@ -5,6 +5,7 @@ import static org.cytoscape.view.presentation.property.BasicVisualLexicon.*;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import org.cytoscape.event.CyEventHelper;
@@ -409,6 +410,8 @@ public class CyNetworkViewImpl extends CyViewBase<CyNetwork> implements CyNetwor
 		if(vp.shouldIgnoreDefault())
 			return;
 		
+		Object oldDefault = getStoredViewDefault(vp);
+		
 		if(vp.getTargetDataType().equals(CyNode.class)) {
 			nodeLock.writeLock().lock();
 			try {
@@ -452,9 +455,28 @@ public class CyNetworkViewImpl extends CyViewBase<CyNetwork> implements CyNetwor
 			}
 		}
 		setDirty();
+		
+		// Tell event driven renderers, such as Cy3D, that the default changed (CYTOSCAPE-12701).
+		// There is one record, on the network view, for all the node or edge views that use the default,
+		// so the event stays small when a style sets many defaults on a large network.
+		if(!Objects.equals(oldDefault, getStoredViewDefault(vp)))
+			fireViewChangedEvent(vp, defaultValue, false);
 	}
 	
 
+	private Object getStoredViewDefault(VisualProperty<?> vp) {
+		var type = vp.getTargetDataType();
+		
+		if(type.equals(CyNode.class))
+			return nodeVPs.getViewDefault(vp);
+		if(type.equals(CyEdge.class))
+			return edgeVPs.getViewDefault(vp);
+		if(type.equals(CyNetwork.class))
+			return netVPs.getViewDefault(vp);
+		
+		return null;
+	}
+	
 	@Override
 	public String getRendererId() {
 		return rendererId;

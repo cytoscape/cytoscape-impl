@@ -4,6 +4,7 @@ import static org.cytoscape.view.model.network.NetworkViewTestUtils.asSuidSet;
 import static org.cytoscape.view.presentation.property.BasicVisualLexicon.*;
 import static org.junit.Assert.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
@@ -800,7 +801,25 @@ public class NetworkViewImplTest {
 		assertTrue(snapshot.isValueLocked(NETWORK_CENTER_X_LOCATION));
 	}
 	
-	
+	@Test
+	public void testSetViewDefaultFiresEvent() { // CYTOSCAPE-12701
+		CyNetworkViewImpl netView = createSquareTestNetworkView();
+		CyEventHelper eventHelper = netView.getEventHelper();
+		reset(eventHelper);
+		
+		netView.setViewDefault(NODE_FILL_COLOR, Color.RED);
+		verify(eventHelper).addEventPayload(eq(netView), 
+				argThat(r -> r instanceof org.cytoscape.view.model.events.ViewChangeRecord<?> vcr
+						&& vcr.getView() == netView && vcr.getVisualProperty() == NODE_FILL_COLOR && Color.RED.equals(vcr.getValue())),
+				eq(ViewChangedEvent.class));
+		reset(eventHelper);
+		
+		// The same default again does not change anything
+		netView.setViewDefault(NODE_FILL_COLOR, Color.RED);
+		assertEventCount(eventHelper, 0);
+		
+		netView.setViewDefault(EDGE_WIDTH, 5.0);
+		netView.setViewDefault(NETWORK_BACKGROUND_PAINT, Color.BLACK);
+		assertEventCount(eventHelper, 2);
+	}
 }
-
-	
