@@ -230,7 +230,8 @@ public abstract class ContinuousMappingEditorPanel<K extends Number, V> extends 
 
 					updateMap();
 					
-					// Updates spinner values
+					// Updates spinner values. The last value is the new handle's, not the previously selected one's.
+					lastSpinnerNumber = handlePosition.doubleValue();
 					spinnerModel = new SpinnerNumberModel(handlePosition.doubleValue(), Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, 0.01d);
 					spinnerModel.addChangeListener(new SpinnerChangeListener());
 					getValueSpinner().setModel(spinnerModel);
@@ -271,6 +272,7 @@ public abstract class ContinuousMappingEditorPanel<K extends Number, V> extends 
 	}
 
 	private void setSpinner() {
+		lastSpinnerNumber = null;
 		spinnerModel = new SpinnerNumberModel(0.0d, Float.NEGATIVE_INFINITY, Float.POSITIVE_INFINITY, 0.01d);
 		spinnerModel.addChangeListener(new SpinnerChangeListener());
 		getValueSpinner().setModel(spinnerModel);
@@ -923,12 +925,14 @@ public abstract class ContinuousMappingEditorPanel<K extends Number, V> extends 
 			int selectedIndex = getSlider().getSelectedIndex();
 
 			if ((0 <= selectedIndex) && (getSlider().getModel().getThumbCount() >= 1)) {
-				if ((newVal.doubleValue() < tracer.getMin(type)) || (newVal.doubleValue() > tracer.getMax(type))) {
-					if ((lastSpinnerNumber > tracer.getMin(type)) && (lastSpinnerNumber < tracer.getMax(type)))
-						spinnerModel.setValue(lastSpinnerNumber);
-					else
-						spinnerModel.setValue(0);
-					
+				// Keep the handle inside the column's range: a value past either end moves the handle to
+				// that end, instead of jumping back to 0 (CYTOSCAPE-10530).
+				final double min = tracer.getMin(type);
+				final double max = tracer.getMax(type);
+				
+				if (newVal.doubleValue() < min || newVal.doubleValue() > max) {
+					// Setting the value fires this listener again with the value in range
+					spinnerModel.setValue(Math.max(min, Math.min(max, newVal.doubleValue())));
 					return;
 				}
 
