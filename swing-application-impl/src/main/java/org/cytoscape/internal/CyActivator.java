@@ -31,6 +31,7 @@ import static org.cytoscape.work.ServiceProperties.TOOLTIP;
 
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.text.Collator;
 import java.util.Comparator;
 import java.util.Locale;
@@ -101,6 +102,7 @@ import org.cytoscape.internal.view.CytoscapeMenuBar;
 import org.cytoscape.internal.view.CytoscapeMenuPopulator;
 import org.cytoscape.internal.view.CytoscapeMenus;
 import org.cytoscape.internal.view.CytoscapeToolBar;
+import org.cytoscape.internal.view.DeadKeyAcceleratorDispatcher;
 import org.cytoscape.internal.view.GridViewToggleModel;
 import org.cytoscape.internal.view.NetworkMainPanel;
 import org.cytoscape.internal.view.NetworkMediator;
@@ -184,6 +186,7 @@ public class CyActivator extends AbstractCyActivator {
 	private static Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
 
 	private CytoscapeMenus cytoscapeMenus;
+	private DeadKeyAcceleratorDispatcher deadKeyDispatcher;
 	private ToolBarEnableUpdater toolBarEnableUpdater;
 	
 	private NetworkSearchBar netSearchBar;
@@ -500,6 +503,10 @@ public class CyActivator extends AbstractCyActivator {
 			} catch (Exception e) {
 				logger.error("Cannot start MacCyActivator", e);
 			}
+			
+			// Option-E, Option-N and Option-I shortcuts would otherwise need two presses
+			deadKeyDispatcher = new DeadKeyAcceleratorDispatcher();
+			KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(deadKeyDispatcher);
 		} else {
 			AboutAction aboutAction = new AboutAction(HELP_MENU, serviceRegistrar);
 			registerService(bc, aboutAction, CyAction.class);
@@ -1024,5 +1031,11 @@ public class CyActivator extends AbstractCyActivator {
 			
 			return value;
 		}
+	}
+	
+	@Override
+	public void shutDown() {
+		if (deadKeyDispatcher != null)
+			KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(deadKeyDispatcher);
 	}
 }
