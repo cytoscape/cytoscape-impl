@@ -258,6 +258,8 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 		}
 	}
 	
+	// The filter engine calls collect() from several threads at once when a network has more than
+	// 100,000 nodes and edges, so the sinks must be thread-safe (CYTOSCAPE-12811).
 	private abstract class Sink implements TransformerSink<CyIdentifiable> {
 		final CyNetwork network;
 		int nodeCount;
@@ -268,7 +270,7 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 		}
 		
 		@Override
-		public void collect(CyIdentifiable element) {
+		public synchronized void collect(CyIdentifiable element) {
 			if (element instanceof CyNode) {
 				nodeCount++;
 			} else if (element instanceof CyEdge) {
@@ -276,11 +278,11 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 			}
 		}
 		
-		public int getNodeCount() {
+		public synchronized int getNodeCount() {
 			return nodeCount;
 		}
 		
-		public int getEdgeCount() {
+		public synchronized int getEdgeCount() {
 			return edgeCount;
 		}
 		
@@ -295,7 +297,7 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 		}
 		
 		@Override
-		public void collect(CyIdentifiable element) {
+		public synchronized void collect(CyIdentifiable element) {
 			super.collect(element);
 			network.getRow(element).set(CyNetwork.SELECTED, true);
 		}
@@ -316,7 +318,7 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 		}
 		
 		@Override
-		public void collect(CyIdentifiable element) {
+		public synchronized void collect(CyIdentifiable element) {
 			super.collect(element);
 			if (element instanceof CyNode) {
 				selectedNodes.add((CyNode)element);
@@ -326,7 +328,7 @@ public class TransformerWorker extends AbstractWorker<TransformerPanel, Transfor
 		}
 		
 		@Override
-		public void done() {
+		public synchronized void done() {
 			if(networkView != null) {
 				HideTaskFactory hideFactory = serviceRegistrar.getService(HideTaskFactory.class);
 				TaskIterator hideTasks = hideFactory.createTaskIterator(networkView, network.getNodeList(), network.getEdgeList());
