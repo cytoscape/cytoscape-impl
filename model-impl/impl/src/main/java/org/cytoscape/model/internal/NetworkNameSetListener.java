@@ -64,7 +64,8 @@ public class NetworkNameSetListener implements RowsSetListener, NetworkAddedList
 		CyTable sourceTable = e.getSource();
 		
 		if (sourceTable.equals(rootNetwork.getDefaultNetworkTable())){	
-			updateRootNetworkTableNames(e.getPayloadCollection());
+			// Only the name column: other values must not rename the tables (CYTOSCAPE-12421)
+			updateRootNetworkTableNames(e.getColumnRecords(CyNetwork.NAME));
 		}
 		else{
 			updateSubNetworkTableNames(e.getColumnRecords(CyNetwork.NAME), sourceTable);
@@ -80,6 +81,10 @@ public class NetworkNameSetListener implements RowsSetListener, NetworkAddedList
 				for ( RowSetRecord record :payloadCollection) {
 					// assume payload collection is for same column
 					final Object name = record.getValue();
+					
+					if (name == null)
+						return;
+					
 					setTablesName(name.toString() + " default ", net.getDefaultEdgeTable(), net.getDefaultNodeTable(), net.getDefaultNetworkTable());
 					
 					return; //assuming that this even is fired only for a single row
@@ -93,8 +98,15 @@ public class NetworkNameSetListener implements RowsSetListener, NetworkAddedList
 			Collection<RowSetRecord> payloadCollection) {
 
 		for ( RowSetRecord record : payloadCollection ) {
-			// assume payload collection is for same column
+			// Only the root network's own row
+			if (!rootNetwork.getSUID().equals(record.getRow().get(CyNetwork.SUID, Long.class)))
+				continue;
+			
 			final Object name = record.getValue();
+			
+			if (name == null)
+				return;
+			
 			setTablesName(name + " root shared ", rootNetwork.getSharedEdgeTable(), rootNetwork.getSharedNodeTable(), rootNetwork.getSharedNetworkTable());
 			setTablesName(name + " root default ", rootNetwork.getDefaultEdgeTable(), rootNetwork.getDefaultNodeTable(), rootNetwork.getDefaultNetworkTable());
 			
