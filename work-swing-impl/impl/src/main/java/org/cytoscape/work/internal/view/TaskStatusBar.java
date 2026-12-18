@@ -4,7 +4,10 @@ import static javax.swing.GroupLayout.DEFAULT_SIZE;
 import static javax.swing.GroupLayout.PREFERRED_SIZE;
 
 import java.awt.Color;
+import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 
 import javax.swing.GroupLayout;
 import javax.swing.GroupLayout.Alignment;
@@ -62,6 +65,9 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 	private final JButton showBtn;
 	
 	private final Timer clearingTimer;
+	
+	/** True while an error is shown; errors stay until the user looks at them (CYTOSCAPE-12792). */
+	private boolean showingError;
 
 	public TaskStatusBar(final CyServiceRegistrar serviceRegistrar) {
 		final IconManager iconManager = serviceRegistrar.getService(IconManager.class);
@@ -72,6 +78,17 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 		titleLabel = new JLabel();
 		LookAndFeelUtil.makeSmall(titleLabel);
 		
+		// Clicking an error opens the Task History, which has the full message
+		var openHistory = new MouseAdapter() {
+			@Override
+			public void mouseClicked(MouseEvent e) {
+				if (showingError)
+					openTaskHistory();
+			}
+		};
+		titleIconLabel.addMouseListener(openHistory);
+		titleLabel.addMouseListener(openHistory);
+		
 		showBtn = new JButton(GUIDefaults.TaskIcon.TASKS.getText());
 		showBtn.setFont(iconManager.getIconFont(14.0f));
 		
@@ -80,11 +97,7 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 		
 		showBtn.setToolTipText("Show Tasks");
 		showBtn.setFocusPainted(false);
-		showBtn.addActionListener(evt -> {
-			showBtn.setText(GUIDefaults.TaskIcon.TASKS.getText());
-			showBtn.setForeground(GUIDefaults.TaskIcon.TASKS.getForeground());
-			firePropertyChange(TASK_HISTORY_CLICK, null, null);
-		});
+		showBtn.addActionListener(evt -> openTaskHistory());
 		
 		clearingTimer = new Timer(CLEAR_DELAY_MS, evt -> clearStatusBar());
 		clearingTimer.setRepeats(false);
@@ -154,7 +167,24 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 		setTitle(type, icon, title);
 	}
 	
+	private void openTaskHistory() {
+		showBtn.setText(GUIDefaults.TaskIcon.TASKS.getText());
+		showBtn.setForeground(GUIDefaults.TaskIcon.TASKS.getForeground());
+		
+		if (showingError)
+			clearStatusBar();
+		
+		firePropertyChange(TASK_HISTORY_CLICK, null, null);
+	}
+	
 	public void setTitle(final String type, final TaskIcon icon, final String title) {
+		boolean error = "error".equals(type);
+		
+		// Keep an error in view: later info or success messages don't replace it, but they
+		// are still in the Task History
+		if (showingError && !error && !"warn".equals(type))
+			return;
+		
 		String iconText = null;
 		Color iconColor = null;
 		
@@ -163,8 +193,8 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 			iconColor = icon.getForeground();
 			
 			// Set button icon based on error/warning status
-			if ( (type.equals("error") && !icon.getText().equalsIgnoreCase(showBtn.getText()) || 
-					type.equals("warn") && TaskIcon.TASKS.getText().equalsIgnoreCase(showBtn.getText())) ) {
+			if ( (error && !icon.getText().equalsIgnoreCase(showBtn.getText()) || 
+					"warn".equals(type) && TaskIcon.TASKS.getText().equalsIgnoreCase(showBtn.getText())) ) {
 				showBtn.setText(iconText);
 				showBtn.setForeground(iconColor);
 			}
@@ -176,12 +206,46 @@ public class TaskStatusBar extends JPanel implements StatusBarPanelFactory {
 		if (iconColor != null)
 			titleIconLabel.setForeground(iconColor);
 		
-		clearingTimer.restart();
+		showingError = error && title != null && !title.isEmpty();
+		
+		if (showingError) {
+			// Errors don't clear by themselves
+			clearingTimer.stop();
+			var tip = "<html>" + escape(title) + "<br><i>Click to see the Task History</i></html>";
+			titleLabel.setToolTipText(tip);
+			titleIconLabel.setToolTipText(tip);
+			titleLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+			titleIconLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		} else {
+			resetErrorLook();
+			clearingTimer.restart();
+		}
+	}
+	
+	boolean isShowingError() {
+		return showingError;
+	}
+	
+	String getTitle() {
+		return titleLabel.getText();
 	}
 	
 	private void clearStatusBar() {
+		showingError = false;
+		resetErrorLook();
 		titleIconLabel.setText(null);
 		titleLabel.setText("");
+	}
+	
+	private void resetErrorLook() {
+		titleLabel.setToolTipText(null);
+		titleIconLabel.setToolTipText(null);
+		titleLabel.setCursor(null);
+		titleIconLabel.setCursor(null);
+	}
+	
+	private static String escape(String s) {
+		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
 	@Override
