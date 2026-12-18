@@ -53,12 +53,10 @@ class TFExecutor implements Executor {
 
 	@Override
 	public void execute(String args, TaskMonitor taskMonitor, TaskObserver observer) throws Exception {
-		interceptor.setConfigurationContext((String)null); // Reset TunableInterceptor
 		TaskIterator ti = tf.createTaskIterator();
 		while (ti.hasNext()) {
 			Task t = ti.next();
-			interceptor.setConfigurationContext(args);
-			interceptor.validateAndWriteBackTunables(t);
+			interceptor.writeBackTunables(t, args);
 			TaskMonitor tm = new LogDelegateTaskMonitor(taskMonitor);
 			if(!interceptor.validateTunableInput(t, tm)) {
 				if(observer != null)
@@ -74,12 +72,10 @@ class TFExecutor implements Executor {
 
 	@Override
 	public void execute(Map<String, Object> args, TaskMonitor taskMonitor, TaskObserver observer) throws Exception {
-		interceptor.setConfigurationContext((Map<String, Object>)null); // Reset TunableInterceptor
 		TaskIterator ti = tf.createTaskIterator();
 		while (ti.hasNext()) {
 			Task t = ti.next();
-			interceptor.setConfigurationContext(args);
-			interceptor.validateAndWriteBackTunables(t);
+			interceptor.writeBackTunables(t, args);
 			TaskMonitor tm = new LogDelegateTaskMonitor(taskMonitor);
 			if(!interceptor.validateTunableInput(t, tm)) {
 				if(observer != null)

@@ -54,23 +54,52 @@ public class CommandTunableInterceptorImpl extends AbstractTunableInterceptor<St
 		this.registrar = registrar;
 	}
 	
-	public void setConfigurationContext(String args) {
+	/**
+	 * Sets the command's arguments into the task's tunables. One interceptor is shared by every
+	 * command, and commands can run on several threads at once, so the arguments, the handler
+	 * cache and the write-back must be used together under one lock. Otherwise a command can
+	 * lose its arguments, or get another command's (CYTOSCAPE-13205).
+	 */
+	public synchronized boolean writeBackTunables(Object task, String args) {
+		try {
+			setConfigurationContext((String) null);
+			setConfigurationContext(args);
+			return validateAndWriteBackTunables(task);
+		} finally {
+			setConfigurationContext((String) null);
+		}
+	}
+
+	/** Like {@link #writeBackTunables(Object, String)}, for arguments given as a map. */
+	public synchronized boolean writeBackTunables(Object task, Map<String, Object> args) {
+		try {
+			setConfigurationContext((Map<String, Object>) null);
+			setConfigurationContext(args);
+			return validateAndWriteBackTunables(task);
+		} finally {
+			setConfigurationContext((Map<String, Object>) null);
+		}
+	}
+
+	public synchronized void setConfigurationContext(String args) {
 		this.args = args;
+		this.mapArgs = null;
 		if (args == null) {
 			titleProviderMap.clear();
 			handlerMap.clear();
 		}
 	}
 
-	public void setConfigurationContext(Map<String, Object> args) {
+	public synchronized void setConfigurationContext(Map<String, Object> args) {
 		this.mapArgs = args;
+		this.args = null;
 		if (args == null) {
 			titleProviderMap.clear();
 			handlerMap.clear();
 		}
 	}
 
-	public boolean validateAndWriteBackTunables(Object o) {
+	public synchronized boolean validateAndWriteBackTunables(Object o) {
 		try {
 			// Get the handlers for the tunables in the Task.  The
 			// key is the name of the tunable and the value is the handler
