@@ -1,9 +1,16 @@
 package org.cytoscape.filter.internal;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
+
+import javax.swing.SwingUtilities;
 
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.filter.internal.view.FilterPanel;
@@ -48,6 +55,9 @@ public class FilterSettingsManager
 
 	static final Logger logger = LoggerFactory.getLogger(CyUserLog.NAME);
 	static final String SESSION_NAMESPACE = "org.cytoscape.filter";
+	// The Chain tab's settings; older versions read only the two JSON files and ignore this
+	static final String CHAIN_SETTINGS_FILE = "chainSettings.properties";
+	static final String START_WITH_FILTER = "startWithFilter";
 
 	final FilterPanel filterPanel;
 	final TransformerPanel transformerPanel;
@@ -64,6 +74,7 @@ public class FilterSettingsManager
 		filterPanel.getController().reset(filterPanel);
 		transformerPanel.getController().reset(transformerPanel);
 		addDefaultsIfEmpty();
+		setStartWith(null);
 	}
 	
 	private void addDefaultsIfEmpty() {
@@ -88,12 +99,19 @@ public class FilterSettingsManager
 		filterPanel.getController().reset(filterPanel);
 		transformerPanel.getController().reset(transformerPanel);
 		
+		String startWith = null;
 		for (File file : files) {
 			try {
 				if (file.getName().equals("filters.json")) {
 					filterIo.readTransformers(file, filterPanel);
 				} else if (file.getName().equals("filterChains.json")) {
 					filterIo.readTransformers(file, transformerPanel);
+				} else if (file.getName().equals(CHAIN_SETTINGS_FILE)) {
+					Properties settings = new Properties();
+					try (InputStream in = new FileInputStream(file)) {
+						settings.load(in);
+					}
+					startWith = settings.getProperty(START_WITH_FILTER);
 				}
 			} catch (IOException e) {
 				logger.error("Unexpected error", e);
@@ -101,6 +119,16 @@ public class FilterSettingsManager
 		}
 		
 		addDefaultsIfEmpty();
+		// After the loop: the filters have to be there to start with one of them (CYTOSCAPE-11439)
+		setStartWith(startWith);
+	}
+
+	private void setStartWith(String filterName) {
+		TransformerPanelController controller = transformerPanel.getController();
+		if (SwingUtilities.isEventDispatchThread())
+			controller.setStartWithFilterName(filterName);
+		else
+			SwingUtilities.invokeLater(() -> controller.setStartWithFilterName(filterName));
 	}
 
 	@Override
@@ -122,6 +150,18 @@ public class FilterSettingsManager
 			File filterChainsFile = new File(root, "filterChains.json");
 			filterIo.writeFilters(filterChainsFile, transformerPanelController.getNamedTransformers());
 			files.add(filterChainsFile);
+			
+			// The Chain tab's "Start with" filter (CYTOSCAPE-11439)
+			String startWith = transformerPanelController.getStartWithFilterName();
+			if (startWith != null) {
+				Properties settings = new Properties();
+				settings.setProperty(START_WITH_FILTER, startWith);
+				File settingsFile = new File(root, CHAIN_SETTINGS_FILE);
+				try (OutputStream out = new FileOutputStream(settingsFile)) {
+					settings.store(out, null);
+				}
+				files.add(settingsFile);
+			}
 			
 			for (File file : files) {
 				file.deleteOnExit();

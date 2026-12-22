@@ -197,6 +197,29 @@ public class TransformerPanelController extends AbstractPanelController<Transfor
 		return startWithComboBoxModel;
 	}
 
+	/** The name of the filter chains start with, or null for the current selection */
+	public String getStartWithFilterName() {
+		FilterElement selected = startWithComboBoxModel.getSelectedItem();
+		return selected == null || selected.getFilter() == null ? null : selected.name;
+	}
+
+	/**
+	 * Start chains with the named filter, or with the current selection if name is null
+	 * or no filter has that name.  Call on the EDT.
+	 */
+	public void setStartWithFilterName(String name) {
+		FilterElement match = null;
+		for (FilterElement element : startWithComboBoxModel) {
+			if (match == null && element.getFilter() == null)
+				match = element;  // "Current Selection"
+			if (name != null && element.getFilter() != null && name.equals(element.name)) {
+				match = element;
+				break;
+			}
+		}
+		startWithComboBoxModel.setSelectedItem(match);
+	}
+
 	private void handleAddTransformer(TransformerViewElement element, CompositeTransformerPanel panel, TransformerPanel transformerPanel) {
 		Transformer<CyNetwork, CyIdentifiable> transformer = transformerManager.createTransformer(element.getId());
 		panel.addTransformer(transformer);
