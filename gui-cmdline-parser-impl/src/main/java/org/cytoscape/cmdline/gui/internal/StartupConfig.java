@@ -7,6 +7,7 @@ import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -73,7 +74,10 @@ public class StartupConfig implements AppsFinishedStartingListener {
 	private List<File> networkFiles = new ArrayList<>();
 	private List<URL> networkURLs = new ArrayList<>();
 	private List<File> vizmapFiles = new ArrayList<>();
-	private List<TaskIterator> taskIteratorList = new ArrayList<>();
+	// The tasks are created only once apps have started: creating a network loader picks
+	// its reader then, and readers that apps provide (CX, say) aren't registered before
+	// (CYTOSCAPE-12871)
+	private List<Supplier<TaskIterator>> taskIteratorList = new ArrayList<>();
 
 	public StartupConfig(
 			Properties globalProps,
@@ -103,7 +107,7 @@ public class StartupConfig implements AppsFinishedStartingListener {
 			TaskIterator taskIterator = new TaskIterator(taskIteratorList.size(), initTask);
 
 			for (int i = taskIteratorList.size() - 1; i >= 0; i--) {
-				TaskIterator ti = taskIteratorList.get(i);
+				TaskIterator ti = taskIteratorList.get(i).get();
 				taskIterator.insertTasksAfter(initTask, ti);
 			}
 			
@@ -240,19 +244,20 @@ public class StartupConfig implements AppsFinishedStartingListener {
 			globalProps.setProperty("tempHideWelcomeScreen", "true");
 	
 			if (sessionName != null) {
-				taskIteratorList.add(loadSession.createTaskIterator(sessionName));
+				File session = sessionName;
+				taskIteratorList.add(() -> loadSession.createTaskIterator(session));
 			} else {
 				for (File network : networkFiles)
-					taskIteratorList.add(networkFileLoader.createTaskIterator(network));
+					taskIteratorList.add(() -> networkFileLoader.createTaskIterator(network));
 				for (URL network : networkURLs)
-					taskIteratorList.add(networkURLLoader.loadCyNetworks(network));
+					taskIteratorList.add(() -> networkURLLoader.loadCyNetworks(network));
 				for (File vizmap : vizmapFiles)
-					taskIteratorList.add(visualStylesLoader.createTaskIterator(vizmap));
+					taskIteratorList.add(() -> visualStylesLoader.createTaskIterator(vizmap));
 			}
 		}
 		
 		// After all the other tasks are complete, start listening for session file double-click.
-		taskIteratorList.add(new TaskIterator(new AbstractTask() {
+		taskIteratorList.add(() -> new TaskIterator(new AbstractTask() {
 			@Override public void run(TaskMonitor tm) {
 				sessionLoadHandler.startListeningForSessionFileOpen();		
 			}
