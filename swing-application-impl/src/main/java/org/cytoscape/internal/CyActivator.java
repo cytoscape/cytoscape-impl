@@ -103,6 +103,7 @@ import org.cytoscape.internal.view.CytoscapeMenuPopulator;
 import org.cytoscape.internal.view.CytoscapeMenus;
 import org.cytoscape.internal.view.CytoscapeToolBar;
 import org.cytoscape.internal.view.DeadKeyAcceleratorDispatcher;
+import org.cytoscape.internal.view.LookAndFeelGuard;
 import org.cytoscape.internal.view.GridViewToggleModel;
 import org.cytoscape.internal.view.NetworkMainPanel;
 import org.cytoscape.internal.view.NetworkMediator;
@@ -146,6 +147,7 @@ import org.cytoscape.work.swing.GUITunableHandlerFactory;
 import org.cytoscape.work.swing.SimpleGUITunableHandlerFactory;
 import org.jdesktop.swingx.color.ColorUtil;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.FrameworkUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -187,6 +189,7 @@ public class CyActivator extends AbstractCyActivator {
 
 	private CytoscapeMenus cytoscapeMenus;
 	private DeadKeyAcceleratorDispatcher deadKeyDispatcher;
+	private LookAndFeelGuard lookAndFeelGuard;
 	private ToolBarEnableUpdater toolBarEnableUpdater;
 	
 	private NetworkSearchBar netSearchBar;
@@ -273,6 +276,10 @@ public class CyActivator extends AbstractCyActivator {
 		
 		invokeOnEDTAndWait(() -> {
 			setLookAndFeel(bc);
+			
+			// Put Cytoscape's look and feel back if an app replaces it (CYTOSCAPE-13085)
+			lookAndFeelGuard = new LookAndFeelGuard(UIManager.getLookAndFeel(), CyActivator::describeClass);
+			lookAndFeelGuard.install();
 		}, logger);
 		
 		//////////////
@@ -1033,8 +1040,20 @@ public class CyActivator extends AbstractCyActivator {
 		}
 	}
 	
+	/** Names a class and, if it comes from a bundle, that bundle, for log messages. */
+	private static String describeClass(Class<?> type) {
+		var bundle = FrameworkUtil.getBundle(type);
+		
+		return bundle != null
+				? "Bundle " + bundle.getSymbolicName() + " " + bundle.getVersion() + " (class " + type.getName() + ")"
+				: "Class " + type.getName();
+	}
+	
 	@Override
 	public void shutDown() {
+		if (lookAndFeelGuard != null)
+			lookAndFeelGuard.uninstall();
+		
 		if (deadKeyDispatcher != null)
 			KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(deadKeyDispatcher);
 	}
