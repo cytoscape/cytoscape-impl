@@ -48,7 +48,7 @@
             <Import-Package>*;resolution:=optional</Import-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-						<Embed-Dependency>flexmark,flexmark-util,jsoup,jaxb-runtime,jaxb-core</Embed-Dependency>
+						<Embed-Dependency>flexmark,flexmark-util,jsoup,jaxb-runtime,jaxb-core,svgSalamander;inline=true</Embed-Dependency>
 					</instructions>
 				</configuration>
 			</plugin>

@@ -76,7 +76,11 @@
 						<Bundle-SymbolicName>${bundle.symbolicName}</Bundle-SymbolicName>
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*,!org.cytoscape.graph.*,!org.cytoscape.util.intr.*,!org.cytoscape.spacial.*</Export-Package>
+						<!-- Optional: only used by parts of the embedded libraries Cytoscape never calls -->
+						<Import-Package>com.toedter.calendar;resolution:=optional,net.sf.nachocalendar.*;resolution:=optional,org.apache.tools.ant.*;resolution:=optional,*</Import-Package>
 						<Private-Package>${bundle.namespace}.*,org.cytoscape.graph.*,org.cytoscape.util.intr.*,org.cytoscape.spacial.*</Private-Package>
+						<!-- Embedded here, not taken from third-party (CYTOSCAPE-13093) -->
+						<Embed-Dependency>l2fprod-common-sheet;inline=true,l2fprod-common-shared;inline=true,l2fprod-common-fontchooser;inline=true,svgSalamander;inline=true</Embed-Dependency>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 					</instructions>
 				</configuration>

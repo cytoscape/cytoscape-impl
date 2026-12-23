@@ -53,9 +53,11 @@
 						<Bundle-SymbolicName>${bundle.symbolicName}</Bundle-SymbolicName>
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
+						<!-- Optional: only used by parts of the embedded libraries Cytoscape never calls -->
+						<Import-Package>com.toedter.calendar;resolution:=optional,net.sf.nachocalendar.*;resolution:=optional,*</Import-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-						<Embed-Dependency>rsyntaxtextarea</Embed-Dependency>
+						<Embed-Dependency>rsyntaxtextarea,l2fprod-common-sheet;inline=true,l2fprod-common-shared;inline=true,l2fprod-common-fontchooser;inline=true</Embed-Dependency>
 					</instructions>
 				</configuration>
 			</plugin>
