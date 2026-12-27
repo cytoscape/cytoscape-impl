@@ -70,7 +70,7 @@ public class GMLParser {
 	/**
 	 * This regex pattern will match a valid real (double)
 	 */
-	static Pattern realPattern = Pattern.compile("[+-]?(\\d+\\.?\\d*|\\.\\d+)([Ee][+-]?\\d+)?");
+	static Pattern realPattern = Pattern.compile("[+-]?(\\d+(?:\\.\\d*)?|\\.\\d+)([Ee][+-]?\\d+)?");
 
 	/**
 	 * Not in the GML specification, but written by igraph (Inf) and NetworkX (+INF, NAN)
@@ -303,16 +303,16 @@ public class GMLParser {
 	}
 
 	/**
-	 * Returns an Integer, or if the number is too large, a Long or a Double.
+	 * Returns an Integer or a Long. A number that does not fit in a Long is returned as text, to keep all its digits.
 	 */
-	private static Number parseInteger(String text) {
+	private static Object parseInteger(String text) {
 		try {
 			return Integer.valueOf(text);
 		} catch (NumberFormatException e) {
 			try {
 				return Long.valueOf(text);
 			} catch (NumberFormatException e2) {
-				return Double.valueOf(text);
+				return text;
 			}
 		}
 	}

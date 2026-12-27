@@ -9,7 +9,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.Vector;
 
 import org.cytoscape.application.CyApplicationManager;
@@ -135,10 +134,10 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 	private List<KeyValue> keyVals;
 
 	// Node ID's
-	private Map<Integer, CyNode> nodeIDMap;
-	private List<Integer> nodes;
-	private List<Integer> sources;
-	private List<Integer> targets;
+	private Map<Long, CyNode> nodeIDMap;
+	private List<Long> nodes;
+	private List<Long> sources;
+	private List<Long> targets;
 	private List<Boolean> directionalityFlags;
 	private Vector<String> nodeLabels;
 	private Vector<String> edgeLabels;
@@ -268,9 +267,9 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 	}
 
 	protected void initializeStructures() {
-		nodes = new ArrayList<Integer>();
-		sources = new ArrayList<Integer>();
-		targets = new ArrayList<Integer>();
+		nodes = new ArrayList<Long>();
+		sources = new ArrayList<Long>();
+		targets = new ArrayList<Long>();
 		directionalityFlags = new ArrayList<Boolean>();
 		nodeLabels = new Vector<String>();
 		edgeLabels = new Vector<String>();
@@ -301,7 +300,7 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 		nodeIDMap = new HashMap<>(nodes.size());
 		Map<Object, CyNode> nMap = getNodeMap();
 
-		Map<Integer, Integer> gml_id2order = new HashMap<Integer, Integer>(nodes.size());
+		Map<Long, Integer> gml_id2order = new HashMap<Long, Integer>(nodes.size());
 		Set<String> nodeNameSet = new HashSet<String>(nodes.size());
 
 		// Row for label.
@@ -451,14 +450,14 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 	protected void readNode(final List<KeyValue> list) {
 		String label = "";
 		boolean containsId = false;
-		int id = 0;
+		long id = 0;
 		KeyValue rootIndexPair = null;
 		final Map<String, Object> attr = new HashMap<String, Object>();
 
 		for (KeyValue keyVal : list) {
 			if (keyVal.key.equals(ID)) {
 				containsId = true;
-				id = ((Integer) keyVal.value).intValue();
+				id = getId(keyVal);
 			} else if (keyVal.key.equals(LABEL)) {
 				label = keyVal.value.toString();
 			} else if (keyVal.key.equals(ROOT_INDEX)) {
@@ -500,6 +499,14 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 		}
 	}
 
+	private static long getId(final KeyValue keyVal) {
+		if (keyVal.value instanceof Integer || keyVal.value instanceof Long)
+			return ((Number) keyVal.value).longValue();
+
+		throw new RuntimeException("The value of \"" + keyVal.key + "\" must be a whole number of at most 64 bits: "
+				+ keyVal.value);
+	}
+
 	/**
 	 * This will extract the model information from the list which is matched to
 	 * an "edge" key.
@@ -509,18 +516,18 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 		boolean containsSource = false;
 		boolean containsTarget = false;
 		boolean isDirected = graphDirected; // default to the graph setting
-		int source = 0;
-		int target = 0;
+		long source = 0;
+		long target = 0;
 		KeyValue rootIndexPair = null;
 		final Map<String, Object> attr = new HashMap<String, Object>();
 
 		for (KeyValue keyVal : list) {
 			if (keyVal.key.equals(SOURCE)) {
 				containsSource = true;
-				source = ((Integer) keyVal.value).intValue();
+				source = getId(keyVal);
 			} else if (keyVal.key.equals(TARGET)) {
 				containsTarget = true;
-				target = ((Integer) keyVal.value).intValue();
+				target = getId(keyVal);
 			} else if (keyVal.key.equals(LABEL)) {
 				label = keyVal.value.toString();
 			} else if (keyVal.key.equals(ROOT_INDEX)) {
@@ -606,16 +613,21 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 	 * write the weights 1.0 and 0.5 as "1" and "0.5", so the first value alone does not tell the type.
 	 */
 	private static void createColumns(final CyTable table, final List<Map<String, Object>> attributes) {
-		// Column names ignore case
-		final Map<String, Class<?>> types = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+		final Set<String> names = new LinkedHashSet<>();
+		final Map<String, Class<?>> types = new HashMap<>();
 
-		for (final Map<String, Object> attrMap : attributes)
-			attrMap.forEach((name, val) -> types.merge(name, getColumnType(val), GMLNetworkReader::getCommonType));
+		for (final Map<String, Object> attrMap : attributes) {
+			attrMap.forEach((name, val) -> {
+				names.add(name);
+				// Tables ignore the case of column names in the same way
+				types.merge(name.toLowerCase(), getColumnType(val), GMLNetworkReader::getCommonType);
+			});
+		}
 
-		types.forEach((name, type) -> {
+		for (final String name : names) {
 			if (table.getColumn(name) == null)
-				table.createColumn(name, type, false);
-		});
+				table.createColumn(name, types.get(name.toLowerCase()), false);
+		}
 	}
 
 	private static Class<?> getColumnType(final Object val) {
@@ -698,9 +710,6 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 		final List<KeyValue> graphicsList = new ArrayList<KeyValue>();
 		String label = null;
 
-		@SuppressWarnings("unused")
-		int tempid = 0;
-
 		for (final KeyValue keyVal : list) {
 			final String key = keyVal.key;
 			final Object value = keyVal.value;
@@ -720,8 +729,6 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 																	// label as
 																	// a visual
 																	// property
-			} else if (key.equals(ID)) {
-				tempid = ((Integer) value).intValue();
 			}
 		}
 

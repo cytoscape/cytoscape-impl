@@ -24,6 +24,7 @@ import java.awt.Color;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.util.Locale;
 
 import org.cytoscape.io.internal.read.AbstractNetworkReaderTest;
 import org.cytoscape.io.internal.util.UnrecognizedVisualPropertyManager;
@@ -349,6 +350,33 @@ public class GMLNetworkReaderTest extends AbstractNetworkReaderTest {
 
 		final CyEdge edge = getEdgeByName(net, "1 (interacts with) 0");
 		assertEquals(Double.valueOf(2), net.getRow(edge).get("weight", Double.class));
+	}
+
+	@Test
+	public void testLargeIntegers() throws Exception {
+		final CyNetwork net = readText("graph [ node [ id 3000000000 huge 9223372036854775809 ] node [ id 2 huge 1 ]"
+				+ " edge [ source 3000000000 target 2 ] ]");
+
+		assertNotNull(getEdgeByName(net, "3000000000 (interacts with) 2"));
+		assertEquals("9223372036854775809",
+				net.getRow(getNodeByName(net, "3000000000")).get("huge", String.class));
+	}
+
+	@Test
+	public void testColumnNamesInTurkishLocale() throws Exception {
+		final Locale locale = Locale.getDefault();
+		Locale.setDefault(new Locale("tr", "TR"));
+
+		try {
+			// The lower case of "I" is not "i" there, so these are two columns
+			final CyNetwork net = readText("graph [ node [ id 0 I 1 i 2 ] ]");
+			final CyRow row = net.getRow(getNodeByName(net, "0"));
+
+			assertEquals(Integer.valueOf(1), row.get("I", Integer.class));
+			assertEquals(Integer.valueOf(2), row.get("i", Integer.class));
+		} finally {
+			Locale.setDefault(locale);
+		}
 	}
 
 	@Test
