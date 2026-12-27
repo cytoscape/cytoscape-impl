@@ -35,6 +35,7 @@ import java.nio.charset.Charset;
 import java.text.ParseException;
 import java.util.List;
 import java.util.Vector;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 
@@ -69,8 +70,17 @@ public class GMLParser {
 	/**
 	 * This regex pattern will match a valid real (double)
 	 */
-	static Pattern realPattern = Pattern.compile("(\\+|\\-){0,1}\\d+\\.\\d+((E|e)(\\+|\\-){0,1}\\d+){0,1}");
-	;
+	static Pattern realPattern = Pattern.compile("[+-]?(\\d+\\.?\\d*|\\.\\d+)([Ee][+-]?\\d+)?");
+
+	/**
+	 * Not in the GML specification, but written by igraph (Inf) and NetworkX (+INF, NAN)
+	 */
+	static Pattern nonFinitePattern = Pattern.compile("[+-]?(inf|nan)", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * Characters that can't be used as they are in a GML string, e.g. &quot; or &#233;
+	 */
+	private static final Pattern characterReferencePattern = Pattern.compile("&(?:#(\\d{1,7})|(quot|amp|lt|gt|apos));");
 
 	/*
 	 * This string opens a list
@@ -214,12 +224,11 @@ public class GMLParser {
 	}
 
 	/**
-	 * A real consists of 1 or more digits followed by a ., followed by one or more digits
-	 * and an optional mantissa. Assuming the preconiditon that we have already
-	 * checked for hte end of file
+	 * A real consists of digits with an optional decimal point and an optional exponent.
+	 * Assuming the preconiditon that we have already checked for hte end of file
 	 */
 	private boolean isReal() {
-		return realPattern.matcher(tokenizer.sval).matches();
+		return realPattern.matcher(tokenizer.sval).matches() || nonFinitePattern.matcher(tokenizer.sval).matches();
 	}
 
 	/**
@@ -267,15 +276,15 @@ public class GMLParser {
 		}
 
 		if (isString()) {
-			return tokenizer.sval;
+			return decodeCharacterReferences(tokenizer.sval);
 		}
 
 		if (isInteger()) {
-			return Integer.valueOf(tokenizer.sval);
+			return parseInteger(tokenizer.sval);
 		}
 
 		if (isReal()) {
-			return new Double(tokenizer.sval);
+			return parseReal(tokenizer.sval);
 		}
 
 		if (isList()) {
@@ -291,6 +300,58 @@ public class GMLParser {
 		}
 
 		return result;
+	}
+
+	/**
+	 * Returns an Integer, or if the number is too large, a Long or a Double.
+	 */
+	private static Number parseInteger(String text) {
+		try {
+			return Integer.valueOf(text);
+		} catch (NumberFormatException e) {
+			try {
+				return Long.valueOf(text);
+			} catch (NumberFormatException e2) {
+				return Double.valueOf(text);
+			}
+		}
+	}
+
+	private static Double parseReal(String text) {
+		if (nonFinitePattern.matcher(text).matches()) {
+			if (text.toLowerCase().endsWith("nan"))
+				return Double.NaN;
+
+			return text.startsWith("-") ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+		}
+
+		return Double.valueOf(text);
+	}
+
+	private static String decodeCharacterReferences(String text) {
+		if (text == null || text.indexOf('&') < 0)
+			return text;
+
+		return characterReferencePattern.matcher(text).replaceAll(match -> {
+			String decoded = match.group();
+
+			if (match.group(1) != null) {
+				int codePoint = Integer.parseInt(match.group(1));
+
+				if (Character.isValidCodePoint(codePoint))
+					decoded = Character.toString(codePoint);
+			} else {
+				switch (match.group(2)) {
+					case "quot": decoded = "\""; break;
+					case "amp":  decoded = "&";  break;
+					case "lt":   decoded = "<";  break;
+					case "gt":   decoded = ">";  break;
+					case "apos": decoded = "'";  break;
+				}
+			}
+
+			return Matcher.quoteReplacement(decoded);
+		});
 	}
 
 	/**
