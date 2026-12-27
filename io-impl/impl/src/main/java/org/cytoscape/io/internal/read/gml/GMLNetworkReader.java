@@ -9,13 +9,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.Vector;
 
 import org.cytoscape.application.CyApplicationManager;
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.io.internal.util.UnrecognizedVisualPropertyManager;
 import org.cytoscape.io.read.AbstractCyNetworkReader;
-import org.cytoscape.model.CyColumn;
 import org.cytoscape.model.CyEdge;
 import org.cytoscape.model.CyIdentifiable;
 import org.cytoscape.model.CyNetwork;
@@ -124,6 +124,9 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 	private static String DEFAULT_EDGE_INTERACTION = "interacts with";
 
 	private static final String VIZMAP_PREFIX = "vizmap:";
+
+	/** From narrow to wide */
+	private static final List<Class<?>> NUMBER_TYPES = List.of(Integer.class, Long.class, Double.class);
 
 	private static Map<String, ArrowShape> legacyArrowShapes = new HashMap<>();
 	private static Map<String, ArrowShape> yedArrowShapes = new HashMap<>();
@@ -306,6 +309,9 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 			network.getDefaultNodeTable().createColumn(LABEL, String.class, false);
 		}
 
+		createColumns(network.getDefaultNodeTable(), nodeAttributes);
+		createColumns(network.getDefaultEdgeTable(), edgeAttributes);
+
 		// Add All Nodes to Network
 		for (int idx = 0; idx < nodes.size(); idx++) {
 			// Report Status Value
@@ -454,7 +460,7 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 				containsId = true;
 				id = ((Integer) keyVal.value).intValue();
 			} else if (keyVal.key.equals(LABEL)) {
-				label = (String) keyVal.value;
+				label = keyVal.value.toString();
 			} else if (keyVal.key.equals(ROOT_INDEX)) {
 				rootIndexPair = keyVal;
 			} else if (!keyVal.key.equals(GRAPHICS)
@@ -516,7 +522,7 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 				containsTarget = true;
 				target = ((Integer) keyVal.value).intValue();
 			} else if (keyVal.key.equals(LABEL)) {
-				label = (String) keyVal.value;
+				label = keyVal.value.toString();
 			} else if (keyVal.key.equals(ROOT_INDEX)) {
 				rootIndexPair = keyVal;
 			} else if (keyVal.key.equals(IS_DIRECTED)) {
@@ -595,6 +601,47 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 		}
 	}
 
+	/**
+	 * Creates the missing columns, with a type that fits all the values of the attribute. For example, some programs
+	 * write the weights 1.0 and 0.5 as "1" and "0.5", so the first value alone does not tell the type.
+	 */
+	private static void createColumns(final CyTable table, final List<Map<String, Object>> attributes) {
+		// Column names ignore case
+		final Map<String, Class<?>> types = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+		for (final Map<String, Object> attrMap : attributes)
+			attrMap.forEach((name, val) -> types.merge(name, getColumnType(val), GMLNetworkReader::getCommonType));
+
+		types.forEach((name, type) -> {
+			if (table.getColumn(name) == null)
+				table.createColumn(name, type, false);
+		});
+	}
+
+	private static Class<?> getColumnType(final Object val) {
+		return NUMBER_TYPES.contains(val.getClass()) ? val.getClass() : String.class;
+	}
+
+	private static Class<?> getCommonType(final Class<?> type1, final Class<?> type2) {
+		if (type1 == type2)
+			return type1;
+		if (type1 == String.class || type2 == String.class)
+			return String.class;
+
+		return NUMBER_TYPES.get(Math.max(NUMBER_TYPES.indexOf(type1), NUMBER_TYPES.indexOf(type2)));
+	}
+
+	private static Object convert(final Object val, final Class<?> type) {
+		if (type == String.class)
+			return val.toString();
+		if (type == Double.class && val instanceof Number)
+			return ((Number) val).doubleValue();
+		if (type == Long.class && val instanceof Integer)
+			return ((Integer) val).longValue();
+
+		return val;
+	}
+
 	private void setAttributes(final CyIdentifiable obj,
 			final CyNetwork network, final Map<String, Object> attrMap) {
 		for (String name : attrMap.keySet()) {
@@ -603,29 +650,12 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 			if (val == null)
 				continue;
 
-			final Class<?> type;
-
-			if (val instanceof Double)
-				type = Double.class;
-			else if (val instanceof Integer)
-				type = Integer.class;
-			else
-				type = String.class;
-
 			final CyRow row = network.getRow(obj);
 			final CyTable table = row.getTable();
-			final CyColumn column = table.getColumn(name);
-
-			if (column == null)
-				table.createColumn(name, type, false);
+			final Class<?> type = table.getColumn(name).getType();
 
 			try {
-				if (type == Double.class)
-					row.set(name, (Double) val);
-				else if (type == Integer.class)
-					row.set(name, (Integer) val);
-				else
-					row.set(name, val.toString());
+				row.set(name, convert(val, type));
 			} catch (Exception e) {
 				logger.error("Cannot set value \"" + val + "\" (" + type
 						+ ") to column \"" + name + "\" of table \"" + table
@@ -685,7 +715,7 @@ public class GMLNetworkReader extends AbstractCyNetworkReader {
 			} else if (key.equals(GRAPHICS)) {
 				graphicsList.addAll((List<KeyValue>) value);
 			} else if (key.equals(LABEL)) {
-				label = (String) value;
+				label = value.toString();
 				graphicsList.add(new KeyValue("nodeLabel", label)); // also add
 																	// label as
 																	// a visual
