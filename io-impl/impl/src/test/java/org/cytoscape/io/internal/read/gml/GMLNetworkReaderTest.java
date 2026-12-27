@@ -21,6 +21,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import java.awt.Color;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 
@@ -316,6 +317,68 @@ public class GMLNetworkReaderTest extends AbstractNetworkReaderTest {
 	}
 	
 	
+	@Test
+	public void testNumberFormats() throws Exception {
+		// 1e-05 and Inf are written by igraph, 1.E-05, +INF and NAN by NetworkX
+		final CyNetwork net = readText("graph [ node [ id 0 a 1e-05 b 1.E-05 c -.5 d Inf e -INF f NAN ] ]");
+		final CyRow row = net.getRow(getNodeByName(net, "0"));
+
+		assertEquals(Double.valueOf(1e-05), row.get("a", Double.class));
+		assertEquals(Double.valueOf(1e-05), row.get("b", Double.class));
+		assertEquals(Double.valueOf(-0.5), row.get("c", Double.class));
+		assertEquals(Double.valueOf(Double.POSITIVE_INFINITY), row.get("d", Double.class));
+		assertEquals(Double.valueOf(Double.NEGATIVE_INFINITY), row.get("e", Double.class));
+		assertEquals(Double.valueOf(Double.NaN), row.get("f", Double.class));
+	}
+
+	@Test
+	public void testColumnTypeFitsAllValues() throws Exception {
+		final CyNetwork net = readText("graph [ node [ id 0 score 1 big 1 mixed 1 count 1 ]"
+				+ " node [ id 1 score 0.5 big 12345678901 mixed \"x\" count 2 ]"
+				+ " edge [ source 0 target 1 weight 0.5 ] edge [ source 1 target 0 weight 2 ] ]");
+		final CyRow row0 = net.getRow(getNodeByName(net, "0"));
+		final CyRow row1 = net.getRow(getNodeByName(net, "1"));
+
+		assertEquals(Double.valueOf(1), row0.get("score", Double.class));
+		assertEquals(Double.valueOf(0.5), row1.get("score", Double.class));
+		assertEquals(Long.valueOf(1), row0.get("big", Long.class));
+		assertEquals(Long.valueOf(12345678901L), row1.get("big", Long.class));
+		assertEquals("1", row0.get("mixed", String.class));
+		assertEquals("x", row1.get("mixed", String.class));
+		assertEquals(Integer.valueOf(1), row0.get("count", Integer.class));
+
+		final CyEdge edge = getEdgeByName(net, "1 (interacts with) 0");
+		assertEquals(Double.valueOf(2), net.getRow(edge).get("weight", Double.class));
+	}
+
+	@Test
+	public void testNumericLabels() throws Exception {
+		final CyNetwork net = readText("graph [ node [ id 0 label 10 ] node [ id 1 label 20 ]"
+				+ " edge [ source 0 target 1 label 3 ] ]");
+
+		assertNotNull(getEdgeByName(net, "10 (3) 20"));
+	}
+
+	@Test
+	public void testCharacterReferences() throws Exception {
+		final CyNetwork net = readText("graph [ node [ id 0 label \"Caf&#233; &#34;A&#34;\" ]"
+				+ " node [ id 1 label \"&lt;B&amp;C&gt; &quot;D&quot;\" ] node [ id 2 label \"&unknown; & &amp;lt;\" ] ]");
+
+		assertNotNull(getNodeByName(net, "Caf\u00e9 \"A\""));
+		assertNotNull(getNodeByName(net, "<B&C> \"D\""));
+		assertNotNull(getNodeByName(net, "&unknown; & &lt;"));
+	}
+
+	private CyNetwork readText(final String gml) throws Exception {
+		final GMLNetworkReader reader = new GMLNetworkReader(new ByteArrayInputStream(gml.getBytes("UTF-8")),
+				unrecognizedVisualPropertyMgr, serviceRegistrar);
+		reader.run(taskMonitor);
+		final CyNetwork net = reader.getNetworks()[0];
+		reader.buildCyNetworkView(net);
+
+		return net;
+	}
+
 	private GMLNetworkReader readGML(final String filename) throws Exception {
 		final File file = new File(filename);
 		GMLNetworkReader reader = new GMLNetworkReader(new FileInputStream(file), unrecognizedVisualPropertyMgr,
