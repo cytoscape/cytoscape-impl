@@ -48,7 +48,8 @@
 							SparseBitSet,poi-ooxml,poi-ooxml-lite,xmlbeans,commons-compress,curvesapi
 						</Embed-Dependency>
 						<Embed-Transitive>true</Embed-Transitive>
-						<Import-Package>*;resolution:=optional</Import-Package>
+						<!-- One shared copy, from core-libs in gui-distribution (CYTOSCAPE-13093) -->
+						<Import-Package>au.com.bytecode.opencsv.*;cytoscape.core=internal,*;resolution:=optional</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>

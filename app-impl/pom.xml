@@ -55,6 +55,8 @@
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
+						<!-- One shared copy, from core-libs in gui-distribution (CYTOSCAPE-13093) -->
+						<Import-Package>org.json;cytoscape.core=internal,*</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>

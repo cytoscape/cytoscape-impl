@@ -40,7 +40,7 @@
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
 						<!-- One shared copy, exported only to core bundles that name the attribute: see core-libs in gui-distribution (CYTOSCAPE-13093) -->
-						<Import-Package>com.l2fprod.common.*;cytoscape.core=internal,
+						<Import-Package>com.l2fprod.common.*;cytoscape.core=internal,org.freehep.*;cytoscape.core=internal,org.jdesktop.swingx.*;cytoscape.core=internal,
 							*, org.cytoscape.view.vizmap.gui,
 							org.cytoscape.view.vizmap.gui.*,
 							org.cytoscape.view.vizmap.gui.editor</Import-Package>

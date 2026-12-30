@@ -41,6 +41,10 @@
 						<Import-Package>
 							com.sun.istack*;version="[4.0,5)",
 							com.sun.xml.txw2*;version="0.0",
+							<!-- One shared copy, from core-libs in gui-distribution (CYTOSCAPE-13093) -->
+							org.freehep.*;cytoscape.core=internal,
+							com.lowagie.*;cytoscape.core=internal,
+							au.com.bytecode.opencsv.*;cytoscape.core=internal,
 							*
 						</Import-Package>
 					</instructions>
