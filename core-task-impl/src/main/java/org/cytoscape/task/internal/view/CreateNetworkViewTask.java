@@ -160,6 +160,7 @@ public class CreateNetworkViewTask extends AbstractNetworkCollectionTask {
 			var viewMgr = serviceRegistrar.getService(CyNetworkViewManager.class);
 			var visMapMgr = serviceRegistrar.getService(VisualMappingManager.class);
 			VisualStyle style = null;
+			CyNetworkView existingView = null;
 			
 			int i = 0;
 			int viewCount = netList.size();
@@ -171,8 +172,12 @@ public class CreateNetworkViewTask extends AbstractNetworkCollectionTask {
 					break;
 				
 				// TODO Remove this check when multiple views per network is supported
-				if (viewMgr.viewExists(n))
+				if (viewMgr.viewExists(n)) {
+					if (existingView == null)
+						existingView = getExistingView(n, viewMgr);
+					
 					continue;
+				}
 				
 				// If the base network of this collection has a view, use the same base network’s style
 				var rootNet = rootNetMgr.getRootNetwork(n);
@@ -193,7 +198,12 @@ public class CreateNetworkViewTask extends AbstractNetworkCollectionTask {
 			}
 			
 			if (!cancelled) {
-				if (layoutMgr == null) // Create network from selection?
+				if (networkViews.isEmpty()) {
+					// Nothing to create, so just return the view that already exists (if any) and set it as current
+					if (existingView != null)
+						insertTasksAfterCurrentTask(RegisterNetworkTask.forExistingView(existingView,
+								layoutMgr == null, serviceRegistrar));
+				} else if (layoutMgr == null) // Create network from selection?
 					insertTasksAfterCurrentTask(new RegisterNetworkTask(networkViews.get(0), style, serviceRegistrar));
 				else
 					insertTasksAfterCurrentTask(new RegisterNetworkTask(networkViews, null, serviceRegistrar));
@@ -206,6 +216,16 @@ public class CreateNetworkViewTask extends AbstractNetworkCollectionTask {
 		}
 		
 		tm.setProgress(1.0);
+	}
+
+	/**
+	 * Returns the current view, if it belongs to the passed network, or the network's first view.
+	 */
+	private CyNetworkView getExistingView(CyNetwork network, CyNetworkViewManager viewMgr) {
+		var views = viewMgr.getNetworkViews(network);
+		var currentView = appMgr.getCurrentNetworkView();
+		
+		return views.contains(currentView) ? currentView : views.stream().findFirst().orElse(null);
 	}
 
 	private final CyNetworkView createView(CyNetwork network, VisualStyle style, TaskMonitor tm) throws Exception {

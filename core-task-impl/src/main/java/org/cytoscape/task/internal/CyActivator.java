@@ -564,7 +564,8 @@ public class CyActivator extends AbstractCyActivator {
 			props.setProperty(COMMAND_DESCRIPTION, "Create a new view for a network");
 			props.setProperty(COMMAND_LONG_DESCRIPTION,
 					"Creates a new view for the passed network and returns the SUID of the new view and the original network. "
-					+ "If no networks are specified, it creates a view for the current network, if there is one.");
+					+ "If no networks are specified, it creates a view for the current network, if there is one. "
+					+ "If the network already has a view, no view is created and the SUID of the existing view is returned.");
 			props.setProperty(COMMAND_SUPPORTS_JSON, "true");
 			props.setProperty(COMMAND_EXAMPLE_JSON, "{\"network\":101,\"view\":400}");
 			registerService(bc, factory, TaskFactory.class, props);

@@ -54,6 +54,8 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 	private final List<CyNetworkView> views;
 	private final VisualStyle style;
 	private final boolean singleton;
+	/** If true, the views are already registered and must only be set as current. */
+	private final boolean existing;
 	
 	private final CyServiceRegistrar serviceRegistrar;
 
@@ -62,6 +64,7 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 		this.views = null;
 		this.style = null;
 		this.singleton = true;
+		this.existing = false;
 		this.serviceRegistrar = serviceRegistrar;
 	}
 
@@ -70,6 +73,7 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 		this.views = Collections.singletonList(view);
 		this.style = style;
 		this.singleton = true;
+		this.existing = false;
 		this.serviceRegistrar = serviceRegistrar;
 	}
 	
@@ -82,7 +86,28 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 
 		this.style = style;
 		this.singleton = false;
+		this.existing = false;
 		this.serviceRegistrar = serviceRegistrar;
+	}
+
+	private RegisterNetworkTask(CyNetworkView existingView, boolean singleton, CyServiceRegistrar serviceRegistrar) {
+		this.networks = Collections.singletonList(existingView.getModel());
+		this.views = Collections.singletonList(existingView);
+		this.style = null;
+		this.singleton = singleton;
+		this.existing = true;
+		this.serviceRegistrar = serviceRegistrar;
+	}
+
+	/**
+	 * Creates a task that sets an already registered view as current and returns it as its result.
+	 * The view is not added again, because listeners to NetworkViewAddedEvent may change its style or layout.
+	 *
+	 * @param singleton if true, the JSON result is a single object rather than an array
+	 */
+	public static RegisterNetworkTask forExistingView(CyNetworkView view, boolean singleton,
+			CyServiceRegistrar serviceRegistrar) {
+		return new RegisterNetworkTask(view, singleton, serviceRegistrar);
 	}
 
 	@Override
@@ -103,7 +128,7 @@ public class RegisterNetworkTask extends AbstractTask implements ObservableTask 
 		
 		tm.setProgress(0.4);
 		
-		if (views != null && !views.isEmpty()) {
+		if (!existing && views != null && !views.isEmpty()) {
 			tm.setStatusMessage("Registering " + views.size() + " view(s)...");
 			var netViewManager = serviceRegistrar.getService(CyNetworkViewManager.class);
 			var visMapManager = serviceRegistrar.getService(VisualMappingManager.class);
