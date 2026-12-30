@@ -17,6 +17,8 @@ public class ExportNetworkTunables {
 	private final CyServiceRegistrar serviceRegistrar;
 	
 	private RenderingEngine<?> re;
+	/** True if the 'view' argument was passed, even if no view was found for it. */
+	private boolean viewSpecified;
 	
 	public ExportNetworkTunables(CyServiceRegistrar serviceRegistrar) {
 		this.serviceRegistrar = serviceRegistrar;
@@ -40,6 +42,7 @@ public class ExportNetworkTunables {
 	}
 	public void setView(CyNetworkView view) {
 		this.view = view;
+		this.viewSpecified = true;
 		if (view != null) {
 			// Get the rendering engine
 			RenderingEngine<?> engine = serviceRegistrar.getService(CyApplicationManager.class).getCurrentRenderingEngine();
@@ -60,7 +63,14 @@ public class ExportNetworkTunables {
 	
 	
 	
+	/**
+	 * Returns the rendering engine of the view to export, or null if there is no view.
+	 * The 'view' argument is optional, so the current view is used when it's missing.
+	 */
 	public RenderingEngine<?> getRenderingEngine() {
+		if (view == null && !viewSpecified)
+			setView(serviceRegistrar.getService(CyApplicationManager.class).getCurrentNetworkView());
+		
 		return re;
 	}
 	

@@ -62,6 +62,7 @@ public final class ViewWriter extends TunableAbstractCyWriter<PresentationWriter
 	}
 	public void setView(CyNetworkView view) {
 		this.view = view;
+		this.viewSpecified = true;
 		if (view != null) {
 			// Get the rendering engine
 			RenderingEngine<?> engine = serviceRegistrar.getService(CyApplicationManager.class).getCurrentRenderingEngine();
@@ -81,6 +82,8 @@ public final class ViewWriter extends TunableAbstractCyWriter<PresentationWriter
 	}
 
 	private RenderingEngine<?> re;
+	/** True if the 'view' argument was passed, even if no view was found for it. */
+	private boolean viewSpecified;
 	private final CyServiceRegistrar serviceRegistrar;
 
 	public ViewWriter(CyServiceRegistrar serviceRegistrar) {
@@ -129,9 +132,43 @@ public final class ViewWriter extends TunableAbstractCyWriter<PresentationWriter
 		
 		options.addListener(new ListChangeListener<>() {
 			@Override public void selectionChanged(ListSelection<String> source) {
-				defaultFormat = options.getSelectedValue();
+				// Commands can set any text as the format, so only remember the valid ones
+				if (getFileFilter(getExportFileFormat()) != null)
+					defaultFormat = getExportFileFormat();
 			}
 		});
+	}
+	
+	/**
+	 * The 'view' argument is optional in the command, so use the current view when it's missing.
+	 */
+	private void initView() {
+		if (view == null && !viewSpecified)
+			setView(cyApplicationManager.getCurrentNetworkView());
+	}
+	
+	@Override
+	public ValidationState getValidationState(Appendable msg) {
+		initView();
+		
+		if (view == null) {
+			try {
+				msg.append("Cannot find the network view to export.");
+			} catch (Exception e) {
+				/* Intentionally empty. */
+			}
+			
+			return ValidationState.INVALID;
+		}
+		
+		return super.getValidationState(msg);
+	}
+	
+	@Override
+	public CyWriter getWriter() {
+		initView();
+		
+		return super.getWriter();
 	}
 	
 	@Override

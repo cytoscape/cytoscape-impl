@@ -154,6 +154,18 @@ public abstract class TunableAbstractCyWriter<S extends CyWriterFactory, T exten
 			return ValidationState.INVALID;
 		}
 
+		// Commands can set any text as the format
+		if (getFileFilter(getExportFileFormat()) == null) {
+			try {
+				msg.append("Unknown file format: \"" + getExportFileFormat() + "\". Available formats: "
+						+ String.join(", ", options.getPossibleValues()) + ".");
+			} catch (final Exception e) {
+				/* Intentionally empty. */
+			}
+
+			return ValidationState.INVALID;
+		}
+
 		if (outputFile == null) {
 			try {
 				msg.append("Enter a file name.");

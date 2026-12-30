@@ -148,10 +148,14 @@ public abstract class AbstractCyWriter<S extends CyWriterFactory,T extends CyWri
 	 * @param tm The {@link org.cytoscape.work.TaskMonitor} provided by the TaskManager execution environment.
 	 */
 	public final void run(final TaskMonitor tm) throws Exception {
+		// Get the writer before creating the file, so a failure doesn't leave an empty file behind.
+		CyWriter writeTask = getWriter();
+		
+		if (writeTask == null)
+			throw new IllegalStateException("Cannot create a writer for the file format: " + getExportFileFormat());
+		
 		// Create the FileOutputStream here.
 		outputStream.setDelegate(new FileOutputStream(outputFile));
-		
-		CyWriter writeTask = getWriter();
 		
 		Task closeTask = new AbstractTask() {
 			@Override

@@ -48,9 +48,16 @@ public abstract class AbstractExportNetworkImageTask extends AbstractTask implem
 
 	@Override
 	public void run(TaskMonitor tm) throws Exception {
-		var outputStream = new FileOutputStream(tunables.getOutputFile());
+		// Check the arguments before creating the file, so a failure doesn't leave an empty file behind.
+		if (tunables.getOutputFile() == null)
+			throw new IllegalArgumentException("The output file must be specified.");
+		
 		var renderingEngine = tunables.getRenderingEngine();
 		
+		if (renderingEngine == null)
+			throw new IllegalArgumentException("Cannot find the network view to export.");
+		
+		var outputStream = new FileOutputStream(tunables.getOutputFile());
 		CyWriter writeTask = createWriter(renderingEngine, outputStream);
 		
 		Task closeTask = new AbstractTask() {
