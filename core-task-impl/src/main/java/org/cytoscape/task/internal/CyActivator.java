@@ -207,6 +207,7 @@ import org.cytoscape.task.internal.select.SelectEdgesBetweenSelectedNodesTaskFac
 import org.cytoscape.task.internal.select.SelectFirstNeighborsNodeViewTaskFactoryImpl;
 import org.cytoscape.task.internal.select.SelectFirstNeighborsTaskFactoryImpl;
 import org.cytoscape.task.internal.select.SelectFromFileListTaskFactoryImpl;
+import org.cytoscape.task.internal.select.SelectSharedNeighborsTaskFactory;
 import org.cytoscape.task.internal.select.SelectTaskFactory;
 import org.cytoscape.task.internal.session.NewSessionTaskFactoryImpl;
 import org.cytoscape.task.internal.session.OpenSessionCommandTaskFactory;
@@ -926,6 +927,16 @@ public class CyActivator extends AbstractCyActivator {
 			registerService(bc, factory, SelectFirstNeighborsTaskFactory.class, props);
 		}
 		{
+			var factory = new SelectSharedNeighborsTaskFactory(serviceRegistrar);
+			var props = new Properties();
+			props.setProperty(ENABLE_FOR, ENABLE_FOR_SELECTED_NODES);
+			props.setProperty(PREFERRED_MENU, "Select.Nodes[2]");
+			props.setProperty(MENU_GRAVITY, "0.6");
+			props.setProperty(TITLE, "Shared Neighbors of Selected Nodes");
+			props.setProperty(TOOLTIP, "Select nodes connected to at least two of the selected nodes");
+			registerService(bc, factory, NetworkTaskFactory.class, props);
+		}
+		{
 			var factory = new DeselectAllEdgesTaskFactoryImpl(serviceRegistrar);
 			var props = new Properties();
 			props.setProperty(ENABLE_FOR, ENABLE_FOR_NETWORK);
@@ -1226,7 +1237,7 @@ public class CyActivator extends AbstractCyActivator {
 			props.setProperty(COMMAND_DESCRIPTION, "Select nodes or edges in a network");
 			props.setProperty(COMMAND_LONG_DESCRIPTION,
 				"Select nodes and/or edges in a network.  This command provides options to invert the selection, "+
-				"add first neighbors, add adjacent edges of selected nodes, and add adjacent nodes of selected edges");
+				"add first neighbors, add shared neighbors, add adjacent edges of selected nodes, and add adjacent nodes of selected edges");
 			props.setProperty(COMMAND_SUPPORTS_JSON, "true");
 			props.setProperty(COMMAND_EXAMPLE_JSON, "{\"nodes\": [101,122,495], \"edges\": [201,202,203]}");
 			registerService(bc, factory, TaskFactory.class, props);

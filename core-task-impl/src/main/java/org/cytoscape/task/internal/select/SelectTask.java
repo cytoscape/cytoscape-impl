@@ -13,6 +13,7 @@ import org.cytoscape.model.CyNode;
 import org.cytoscape.model.CyTableUtil;
 import org.cytoscape.service.util.CyServiceRegistrar;
 import org.cytoscape.task.internal.utils.NodeAndEdgeTunable;
+import org.cytoscape.task.internal.utils.NodeUtils;
 import org.cytoscape.util.json.CyJSONUtil;
 import org.cytoscape.work.ContainsTunables;
 import org.cytoscape.work.ObservableTask;
@@ -66,6 +67,14 @@ public class SelectTask extends AbstractSelectTask implements ObservableTask {
 					 context="nogui")
 	public ListSingleSelection<String> firstNeighbors =
 		new ListSingleSelection<>("none", "incoming", "outgoing", "undirected", "any");
+
+	@Tunable(description="Select shared neighbors",
+	         longDescription="If 'true', then add nodes to the selection that are neighbors of at least two of "+
+					                 "the selected nodes, in any edge direction.  This is based on the selection before "+
+					                 "any first neighbors are added, and happens before any inversion",
+					 exampleStringValue="false",
+					 context="nogui")
+	public boolean sharedNeighbors = false;
 
 	@Tunable(description="Invert",
 	         longDescription="If this option is not 'none', then the selected nodes or edges (or both) will be "+
@@ -128,6 +137,9 @@ public class SelectTask extends AbstractSelectTask implements ObservableTask {
 		int edgeCount = edges.size();
 		int nodeCount = nodes.size();
 
+		// Find these before the first neighbors are added
+		Set<CyNode> shared = sharedNeighbors ? NodeUtils.getSharedNeighbors(network, nodes) : Set.of();
+
 		if (!firstNeighbors.getSelectedValue().equals("none")) {
 			// Handle topology option
 			CyEdge.Type type = CyEdge.Type.ANY;
@@ -151,6 +163,12 @@ public class SelectTask extends AbstractSelectTask implements ObservableTask {
 
 			// Now, nodes has all of the nodes we specified and the appropriate first neighbors
 			tm.showMessage(TaskMonitor.Level.INFO, "Found "+(nodes.size()-nodeCount)+" first neighbors");
+			nodeCount = nodes.size();
+		}
+
+		if (sharedNeighbors) {
+			nodes.addAll(shared);
+			tm.showMessage(TaskMonitor.Level.INFO, "Found "+shared.size()+" shared neighbors");
 			nodeCount = nodes.size();
 		}
 
