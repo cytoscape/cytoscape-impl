@@ -45,10 +45,11 @@
 						<Bundle-SymbolicName>${bundle.symbolicName}</Bundle-SymbolicName>
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
-            <Import-Package>*;resolution:=optional</Import-Package>
+						<!-- One shared copy, exported only to core bundles that name the attribute: see core-libs in gui-distribution (CYTOSCAPE-13093) -->
+            <Import-Package>com.kitfox.svg.*;cytoscape.core=internal,*;resolution:=optional</Import-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-						<Embed-Dependency>flexmark,flexmark-util,jsoup,jaxb-runtime,jaxb-core,svgSalamander;inline=true</Embed-Dependency>
+						<Embed-Dependency>flexmark,flexmark-util,jsoup,jaxb-runtime,jaxb-core</Embed-Dependency>
 					</instructions>
 				</configuration>
 			</plugin>

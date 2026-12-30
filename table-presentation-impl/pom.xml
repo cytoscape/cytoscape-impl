@@ -53,11 +53,11 @@
 						<Bundle-SymbolicName>${bundle.symbolicName}</Bundle-SymbolicName>
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.*</Export-Package>
-						<!-- Optional: only used by parts of the embedded libraries Cytoscape never calls -->
-						<Import-Package>com.toedter.calendar;resolution:=optional,net.sf.nachocalendar.*;resolution:=optional,*</Import-Package>
+						<!-- One shared copy, exported only to core bundles that name the attribute: see core-libs in gui-distribution (CYTOSCAPE-13093) -->
+						<Import-Package>com.l2fprod.common.*;cytoscape.core=internal,*</Import-Package>
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
-						<Embed-Dependency>rsyntaxtextarea,l2fprod-common-sheet;inline=true,l2fprod-common-shared;inline=true,l2fprod-common-fontchooser;inline=true</Embed-Dependency>
+						<Embed-Dependency>rsyntaxtextarea</Embed-Dependency>
 					</instructions>
 				</configuration>
 			</plugin>
