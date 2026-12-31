@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import org.cytoscape.model.CyEdge;
@@ -475,6 +476,48 @@ public class QueryTest {
 		
 		results = queryIndex("frodo sam gandalf");
 		assertNodeHits(results, 1, 9, 15);
+	}
+	
+	
+	@Test
+	public void testReplaceColumnWithOtherType() throws Exception { // CYTOSCAPE-13212
+		var nodeTable = network.getDefaultNodeTable();
+		var keys = nodeTable.getPrimaryKey().getValues(Long.class);
+		
+		nodeTable.createColumn("replaced", String.class, false);
+		nodeTable.getRow(getSUID(nodeTable, 1)).set("replaced", "seven");
+		searchManager.updateRows(nodeTable, keys).get();
+		assertNodeHits(queryIndex("replaced:seven"), 1);
+		
+		// The rows are updated before the table is reindexed
+		nodeTable.deleteColumn("replaced");
+		nodeTable.createColumn("replaced", Integer.class, false);
+		nodeTable.getRow(getSUID(nodeTable, 2)).set("replaced", 7);
+		searchManager.updateRows(nodeTable, keys).get();
+		assertNodeHits(queryIndex("replaced:7"), 2);
+		assertNodeHits(queryIndex("seven"), 13); // from the text column
+		
+		nodeTable.deleteColumn("replaced");
+		nodeTable.createColumn("replaced", Boolean.class, false);
+		nodeTable.getRow(getSUID(nodeTable, 3)).set("replaced", true);
+		searchManager.updateRows(nodeTable, List.of(getSUID(nodeTable, 3))).get(); // the other rows must stay searchable
+		assertNodeHits(queryIndex("replaced:true"), 3);
+		assertNodeHits(queryIndex("BAR1"), 1);
+	}
+	
+	
+	@Test
+	public void testManyWordsInManyColumns() throws Exception { // CYTOSCAPE-13212
+		var nodeTable = network.getDefaultNodeTable();
+		for(int i = 0; i < 20; i++) {
+			nodeTable.createColumn("extra" + i, String.class, false);
+		}
+		searchManager.reindexTable(nodeTable).get();
+		
+		var words = IntStream.range(0, 2000).mapToObj(i -> "gene" + i).collect(Collectors.joining(" "));
+		assertNodeHits(queryIndex(words));
+		assertNodeHits(queryIndex(words + " BAR1 " + words + " MFA1"), 1, 8);
+		assertNodeHits(queryIndex("COMMON:(" + words + " BAR1)"), 1);
 	}
 	
 	

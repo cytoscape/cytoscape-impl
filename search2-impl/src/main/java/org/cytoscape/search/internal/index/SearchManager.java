@@ -311,7 +311,14 @@ public class SearchManager implements
 			try {
 				Index index = tableIndexMap.get(suid);
 				if(index != null) {
-					TableIndexer.updateRows(index, table, keys, pm);
+					try {
+						TableIndexer.updateRows(index, table, keys, pm);
+					} catch(IllegalArgumentException e) {
+						// Lucene doesn't allow the type of a field to change. This happens when a column has been
+						// replaced by one with the same name but another type, so the index must be rebuilt.
+						logger.debug("Reindexing table because a column has changed: " + suid, e);
+						reindex(index, table, pm);
+					}
 				}
 			} catch(IOException e) {
 				logger.error("Error indexing table: " + suid, e); // TODO handle exception
@@ -346,15 +353,7 @@ public class SearchManager implements
 			try {
 				Index index = tableIndexMap.get(suid);
 				if(index != null) {
-					var subPms = pm.split(1, 10);
-					
-					var writer = index.getWriter();
-					writer.deleteAll();
-					subPms[0].done();
-					
-					TableIndexer.indexTable(index, table, subPms[1]);
-					writer.commit();
-					subPms[1].done();
+					reindex(index, table, pm);
 				}
 			} catch (IOException e) {
 				logger.error("Error indexing table: " + suid, e);
@@ -364,6 +363,19 @@ public class SearchManager implements
 		});
 	}
 	
+	
+	
+	private static void reindex(Index index, CyTable table, ProgressMonitor pm) throws IOException {
+		var subPms = pm.split(1, 10);
+		
+		var writer = index.getWriter();
+		writer.deleteAll();
+		subPms[0].done();
+		
+		TableIndexer.indexTable(index, table, subPms[1]);
+		writer.commit();
+		subPms[1].done();
+	}
 	
 	
 	/**
@@ -388,7 +400,7 @@ public class SearchManager implements
 				if (liveDocs != null && !liveDocs.get(i))
 					continue;
 
-				Document doc = indexReader.document(i);
+				Document doc = indexReader.storedFields().document(i);
 				System.out.print(doc.get(INDEX_FIELD) + " - ");
 				boolean first = true;
 				for(var field : doc.getFields()) {

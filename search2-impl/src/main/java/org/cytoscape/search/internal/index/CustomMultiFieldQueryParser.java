@@ -15,11 +15,19 @@ import org.apache.lucene.queryparser.classic.ParseException;
 import org.apache.lucene.search.BooleanClause;
 import org.apache.lucene.search.BooleanQuery;
 import org.apache.lucene.search.ConstantScoreQuery;
+import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.search.Query;
 import org.apache.lucene.search.TermQuery;
 
 public class CustomMultiFieldQueryParser extends MultiFieldQueryParser {
 
+	static {
+		// The limit counts every word times every column, so the default of 1024 is too low for searching
+		// for a list of genes. The length of the query is already limited by SearchTask.
+		// This setting is static, but this bundle has its own copy of Lucene.
+		IndexSearcher.setMaxClauseCount(Integer.MAX_VALUE);
+	}
+	
 	private final AttributeFields fields;
 	
 	public CustomMultiFieldQueryParser(AttributeFields fields, Analyzer analyzer) {
