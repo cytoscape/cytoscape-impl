@@ -71,13 +71,13 @@
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 						<!--
-							ELK and everything it needs are embedded and kept private to this bundle.
-							ELK 0.12 needs a far newer Guava than the 22.0 that Cytoscape ships, and
-							EMF and the Xtend runtime library are not otherwise part of the distribution.
+							ELK, EMF and the Xtend runtime library are embedded and kept private to this
+							bundle: nothing else in the distribution uses them. Guava is the shared copy,
+							from core-libs in gui-distribution.
 						-->
-						<Embed-Dependency>*;scope=compile|runtime;groupId=org.eclipse.elk|org.eclipse.emf|org.eclipse.xtext|com.google.guava</Embed-Dependency>
+						<Embed-Dependency>*;scope=compile|runtime;groupId=org.eclipse.elk|org.eclipse.emf|org.eclipse.xtext</Embed-Dependency>
 						<Embed-Transitive>true</Embed-Transitive>
-						<Import-Package>org.cytoscape.*,org.osgi.framework,*;resolution:=optional</Import-Package>
+						<Import-Package>com.google.common.*;cytoscape.core=internal,org.cytoscape.*,org.osgi.framework,*;resolution:=optional</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>
@@ -121,6 +121,13 @@
 			<groupId>org.eclipse.xtext</groupId>
 			<artifactId>org.eclipse.xtext.xbase.lib</artifactId>
 			<version>2.45.0</version>
+		</dependency>
+
+		<!-- ELK asks for any Guava from 15.0 up, so Maven would pick the newest. Keep this the same as core-libs in gui-distribution. -->
+		<dependency>
+			<groupId>com.google.guava</groupId>
+			<artifactId>guava</artifactId>
+			<version>33.8.0-jre</version>
 		</dependency>
 
 		<dependency>
