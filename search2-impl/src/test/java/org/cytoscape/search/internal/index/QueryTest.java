@@ -521,6 +521,28 @@ public class QueryTest {
 	}
 	
 	
+	private void assertSearchError(String query, String message) {
+		var searchTask = new NetworkTableSearchTask(mock(CyServiceRegistrar.class), searchManager, query, network);
+		var results = searchTask.runQuery(mock(TaskMonitor.class));
+		assertEquals(Status.ERROR_SYNTAX, results.getStatus());
+		// This is how the search box gets the message to show
+		assertEquals(results, searchTask.getResults(SearchResults.class));
+		assertEquals(message, searchTask.getResults(String.class));
+	}
+	
+	
+	@Test
+	public void testQueryTooLong() throws Exception { // CYTOSCAPE-13212
+		assertSearchError("a".repeat(65537), "At 65537 characters query string is too large");
+	}
+	
+	
+	@Test
+	public void testSyntaxErrorMessage() throws Exception { // CYTOSCAPE-13212
+		assertSearchError("(((", "Cannot execute search query");
+	}
+	
+	
 	@Test
 	public void testRenameColumn() throws Exception {
 		var nodeTable = network.getDefaultNodeTable();

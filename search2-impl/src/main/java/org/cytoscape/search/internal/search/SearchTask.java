@@ -53,11 +53,18 @@ public class SearchTask extends AbstractTask implements ObservableTask {
 
 	
 	public SearchResults runQuery(TaskMonitor tm) {
+		// Errors must be kept too, the search box gets the message to show from getResults()
+		return results = searchTables(tm);
+	}
+	
+	
+	private SearchResults searchTables(TaskMonitor tm) {
 		tm.setTitle("Searching the network for: " + queryString);
 		
 		if(queryString.length() > MAX_QUERY_LEN) {
-			logger.error(results.getErrorMessage());
-			return SearchResults.syntaxError("At " + queryString.length() + " characters query string is too large");
+			var error = SearchResults.syntaxError("At " + queryString.length() + " characters query string is too large");
+			logger.error(error.getErrorMessage());
+			return error;
 		}
 		if(queryString.isBlank()) {
 			return SearchResults.empty();
@@ -86,7 +93,7 @@ public class SearchTask extends AbstractTask implements ObservableTask {
 		
 		tm.setProgress(1.0);
 		
-		return this.results = results;
+		return results;
 	}
 
 	
