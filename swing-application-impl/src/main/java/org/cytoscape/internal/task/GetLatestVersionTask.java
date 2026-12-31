@@ -30,8 +30,10 @@ import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
+import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 
 /*
  * #%L
@@ -75,8 +77,15 @@ public class GetLatestVersionTask extends AbstractTask {
     private static final String os_arch = System.getProperty("os.arch");
     private static final String java_version = System.getProperty("java.version");
     private final Properties props;
+    private final String newsUrl;
 
     public GetLatestVersionTask(final CyServiceRegistrar registrar, final String thisVersion) {
+      this(registrar, thisVersion, NEWS_URL);
+    }
+
+    // Package-private for tests
+    GetLatestVersionTask(final CyServiceRegistrar registrar, final String thisVersion, final String newsUrl) {
+      this.newsUrl = newsUrl;
       this.registrar = registrar;
       this.thisVersion = thisVersion;
       final CyProperty<Properties> cyProps =
@@ -130,7 +139,7 @@ public class GetLatestVersionTask extends AbstractTask {
           }
  */
 
-          Document doc = Jsoup.connect(NEWS_URL)
+          Document doc = Jsoup.connect(newsUrl)
               .userAgent(user_agent)
               .timeout(TIMEOUT_MS)
               .maxBodySize(MAX_BODY_SIZE)
@@ -144,10 +153,12 @@ public class GetLatestVersionTask extends AbstractTask {
             }
           }
           Logger.getLogger(getClass()).debug("UserAgent = " + user_agent + ", latestVersion = " + latestVersion);
-        } catch (UnknownHostException e) {
-            Logger.getLogger(CyUserLog.NAME).warn("Cannot find host (please check your Internet connection).", e);
-            tm.showMessage(Level.WARN, "Cannot find host (please check your Internet connection): " + e.getMessage());
-        } catch (SocketTimeoutException e) {
+        // jsoup uses either Java's HttpClient or HttpURLConnection, and they throw different exceptions.
+        // HttpClient throws a ConnectException without a message for an unknown host.
+        } catch (UnknownHostException | ConnectException e) {
+            Logger.getLogger(CyUserLog.NAME).warn("Cannot connect to host (please check your Internet connection).", e);
+            tm.showMessage(Level.WARN, "Cannot connect to host (please check your Internet connection): " + newsUrl);
+        } catch (SocketTimeoutException | HttpTimeoutException e) {
             Logger.getLogger(CyUserLog.NAME).warn("Timed out checking for the latest Cytoscape version.");
             tm.showMessage(Level.WARN, "Timed out checking for the latest Cytoscape version.");
         } catch (Exception e) {
