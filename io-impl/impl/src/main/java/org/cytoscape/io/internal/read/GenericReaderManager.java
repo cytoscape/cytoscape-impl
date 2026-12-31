@@ -12,7 +12,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
 
-import org.apache.commons.io.FilenameUtils;
 import org.apache.log4j.Logger;
 import org.cytoscape.application.CyUserLog;
 import org.cytoscape.io.CyFileFilter;
@@ -144,7 +143,7 @@ public class GenericReaderManager<T extends InputStreamTaskFactory, R extends Ta
 				chosenFactory = defaultFactory;
 			} else {
 				// Well, we cannot decide which one is correct.  Try to use ext...
-				String extension = FilenameUtils.getExtension(uri.toString());
+				String extension = getExtension(uri.toString());
 				
 				if (factoryTable.containsKey(extension)) {
 					chosenFactory = factoryTable.get(extension);
@@ -170,6 +169,18 @@ public class GenericReaderManager<T extends InputStreamTaskFactory, R extends Ta
 			userLogger.warn("Error opening stream to URI: " + uri.toString(), e);
 			throw new IllegalStateException("Could not open stream for reader.", e);
 		}
+	}
+
+	/**
+	 * Returns the text after the last dot of the last path segment, or an empty string.
+	 * This doesn't use FilenameUtils from Commons IO because, on Windows, newer versions reject names
+	 * that contain a colon, which is valid in a URI.
+	 */
+	static String getExtension(String uri) {
+		int dot = uri.lastIndexOf('.');
+		int separator = Math.max(uri.lastIndexOf('/'), uri.lastIndexOf('\\'));
+		
+		return dot > separator ? uri.substring(dot + 1) : "";
 	}
 
 	@SuppressWarnings("unchecked")

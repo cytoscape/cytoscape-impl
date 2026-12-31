@@ -137,12 +137,6 @@
 
 		<!-- 3rd party library -->
 		<dependency>
-			<groupId>commons-io</groupId>
-			<artifactId>commons-io</artifactId>
-			<version>2.1</version>
-			<scope>provided</scope>
-		</dependency>
-		<dependency>
 			<groupId>cytoscape-temp</groupId>
 			<artifactId>jfree-jfreechart</artifactId>
 			<version>1.0.13</version>

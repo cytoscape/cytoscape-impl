@@ -44,12 +44,12 @@
 						<Private-Package>${bundle.namespace}.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 						<Embed-Dependency>
-							poi,commons-codec,commons-collections4,commons-math3,commons-io,
+							poi,commons-codec,commons-collections4,commons-math3,
 							SparseBitSet,poi-ooxml,poi-ooxml-lite,xmlbeans,commons-compress,commons-lang3,curvesapi
 						</Embed-Dependency>
 						<Embed-Transitive>true</Embed-Transitive>
 						<!-- One shared copy, from core-libs in gui-distribution (CYTOSCAPE-13093) -->
-						<Import-Package>au.com.bytecode.opencsv.*;cytoscape.core=internal,*;resolution:=optional</Import-Package>
+						<Import-Package>org.apache.commons.io.*;cytoscape.core=internal;version="[2.22,3)",au.com.bytecode.opencsv.*;cytoscape.core=internal,*;resolution:=optional</Import-Package>
 					</instructions>
 				</configuration>
 			</plugin>
@@ -153,7 +153,13 @@
     		<artifactId>util-api</artifactId>
 		</dependency>
     
-		<!-- Apache poi -->
+		<!-- Apache poi. It uses commons-io too, from the shared copy. -->
+		<dependency>
+			<groupId>commons-io</groupId>
+			<artifactId>commons-io</artifactId>
+			<version>2.22.0</version>
+			<scope>provided</scope>
+		</dependency>
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi</artifactId>

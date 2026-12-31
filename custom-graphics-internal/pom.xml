@@ -42,7 +42,7 @@
 						<Bundle-Version>${project.version}</Bundle-Version>
 						<Export-Package>!${bundle.namespace}.internal.*,${bundle.namespace}.*;version="${project.version}"</Export-Package>
 						<!-- One shared copy, exported only to core bundles that name the attribute: see core-libs in gui-distribution (CYTOSCAPE-13093) -->
-						<Import-Package>com.l2fprod.common.*;cytoscape.core=internal,com.kitfox.svg.*;cytoscape.core=internal,com.google.common.*;cytoscape.core=internal,org.jfree.*;cytoscape.core=internal,org.jdesktop.swingx.*;cytoscape.core=internal,*</Import-Package>
+						<Import-Package>org.apache.commons.io.*;cytoscape.core=internal;version="[2.22,3)",com.l2fprod.common.*;cytoscape.core=internal,com.kitfox.svg.*;cytoscape.core=internal,com.google.common.*;cytoscape.core=internal,org.jfree.*;cytoscape.core=internal,org.jdesktop.swingx.*;cytoscape.core=internal,*</Import-Package>
 						<Private-Package>${bundle.namespace}.internal.*</Private-Package>
 						<Bundle-Activator>${bundle.namespace}.internal.CyActivator</Bundle-Activator>
 					</instructions>
@@ -123,7 +123,7 @@
 		<dependency>
 			<groupId>commons-io</groupId>
 			<artifactId>commons-io</artifactId>
-			<version>2.1</version>
+			<version>2.22.0</version>
 			<scope>provided</scope>
 		</dependency>
 		<dependency>
