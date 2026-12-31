@@ -45,7 +45,7 @@
 						<Bundle-Activator>${bundle.namespace}.CyActivator</Bundle-Activator>
 						<Embed-Dependency>
 							poi,commons-codec,commons-collections4,commons-math3,commons-io,
-							SparseBitSet,poi-ooxml,poi-ooxml-lite,xmlbeans,commons-compress,curvesapi
+							SparseBitSet,poi-ooxml,poi-ooxml-lite,xmlbeans,commons-compress,commons-lang3,curvesapi
 						</Embed-Dependency>
 						<Embed-Transitive>true</Embed-Transitive>
 						<!-- One shared copy, from core-libs in gui-distribution (CYTOSCAPE-13093) -->
@@ -157,18 +157,12 @@
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi</artifactId>
-            <version>5.2.2</version>
+            <version>5.5.1</version>
         </dependency>
         <dependency>
             <groupId>org.apache.poi</groupId>
             <artifactId>poi-ooxml</artifactId>
-            <version>5.2.2</version>
-        </dependency>
-        
-        <dependency>
-            <groupId>dom4j</groupId>
-            <artifactId>dom4j</artifactId>
-            <version>1.6.1</version>
+            <version>5.5.1</version>
         </dependency>
 
 
