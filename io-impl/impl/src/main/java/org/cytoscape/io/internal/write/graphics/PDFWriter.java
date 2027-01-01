@@ -51,7 +51,7 @@ import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfWriter;
 
 /**
- * PDF exporter by the iText library.
+ * PDF exporter that uses OpenPDF, a maintained fork of iText.
  */
 public class PDFWriter extends AbstractTask implements CyWriter {
 
